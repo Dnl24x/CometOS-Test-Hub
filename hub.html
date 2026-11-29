@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CometOS Test Hub</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,Segoe UI,sans-serif;background:#0c101b;color:#eef2ff}
+*{box-sizing:border-box}body{margin:0;padding:28px;background:radial-gradient(ellipse at 15% 0%,#263c63 0,transparent 45%),#0c101b}
+header{display:flex;align-items:center;justify-content:space-between;gap:20px;max-width:1400px;margin:0 auto 20px}
+h1{font-size:24px;margin:0}p{color:#aebbd2;margin:6px 0}
+main{max-width:1400px;margin:auto}.bar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+a,button{border:1px solid #ffffff25;background:#202b40;color:#fff;border-radius:10px;padding:10px 14px;text-decoration:none;font:inherit;cursor:pointer}
+a.primary{background:#4779d6;border-color:#6591e5}
+.frame{border:1px solid #ffffff25;border-radius:16px;overflow:hidden;background:#111827;box-shadow:0 20px 70px #0008}
+.framehead{padding:10px 14px;background:#182236;color:#b9c7df;font-size:13px;display:flex;justify-content:space-between}
+iframe{display:block;width:100%;height:calc(100vh - 220px);min-height:520px;border:0;background:#111}
+small{color:#91a0b9}
+</style>
+</head>
+<body>
+<header><div><h1>☄ CometOS Test Hub</h1><p>Local preview of your actual project folder</p></div><small id="status">Connecting…</small></header>
+<main>
+<div class="bar">
+<a class="primary" href="/index.html" target="_blank">Open preview in new tab</a>
+<a href="/api/export">Export current project ZIP</a>
+<button onclick="document.getElementById('preview').src='/index.html?t='+Date.now()">Refresh preview</button>
+</div>
+<div class="frame"><div class="framehead"><span>LIVE PROJECT PREVIEW</span><span>127.0.0.1 · local only</span></div>
+<iframe id="preview" src="/index.html"></iframe></div>
+<p><small>This hub serves your project directly from its folder. Save a file in VS Code, then refresh the preview. Export a ZIP to share the exact current version in ChatGPT.</small></p>
+</main>
+<script>
+fetch('/api/status').then(r=>r.json()).then(s=>{document.getElementById('status').textContent='Connected · '+s.project+' · '+s.path}).catch(()=>{document.getElementById('status').textContent='Not connected'});
+</script>
+</body></html>
