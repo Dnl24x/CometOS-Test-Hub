@@ -1,58 +1,173 @@
 #!/usr/bin/env python3
-"""Local-only CometOS Test Hub. Uses only Python's standard library."""
+"""Local-only CometOS Test Hub with one-way sync from the public GitHub repo."""
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
-import argparse, json, zipfile, io, time
+import argparse, io, json, os, shutil, stat, tempfile, time, urllib.request, zipfile
+
+GITHUB_REPO = "Dnl24x/CometOS-Desktop"
+GITHUB_BRANCH = "main"
+EXCLUDED = {".git", "node_modules", "target", ".sync-backups"}
+
 
 class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, root=None, **kwargs):
+    def __init__(self, *args, root=None, hub_dir=None, **kwargs):
         self.root = Path(root).resolve()
+        self.hub_dir = Path(hub_dir).resolve()
         super().__init__(*args, directory=str(self.root), **kwargs)
 
     def log_message(self, fmt, *args):
         print("[hub]", fmt % args)
 
+    def send_json(self, status, payload):
+        data = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/":
-            self.path = "/hub.html"
-            return super().do_GET()
+        if path in ("/", "/**"):
+            page = self.hub_dir / "hub.html"
+            if not page.is_file():
+                self.send_error(404, "hub.html is missing from the Test Hub folder")
+                return
+            data = page.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if path == "/api/status":
-            payload = {"project": self.root.name, "path": str(self.root),
-                       "modified": time.strftime("%Y-%m-%d %H:%M:%S")}
-            data = json.dumps(payload).encode()
-            self.send_response(200); self.send_header("Content-Type","application/json")
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            self.send_json(200, {
+                "project": self.root.name,
+                "path": str(self.root),
+                "repository": GITHUB_REPO,
+                "branch": GITHUB_BRANCH
+            })
+            return
+
         if path == "/api/export":
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                for f in self.root.rglob("*"):
-                    if f.is_file() and not any(x in f.parts for x in (".git","node_modules","target")):
-                        z.write(f, f.relative_to(self.root))
-            data = buf.getvalue()
-            self.send_response(200); self.send_header("Content-Type","application/zip")
-            self.send_header("Content-Disposition",'attachment; filename="CometOS-current.zip"')
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
-        return super().do_GET()
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                for file in self.root.rglob("*"):
+                    if file.is_file() and not any(part in EXCLUDED for part in file.parts):
+                        archive.write(file, file.relative_to(self.root))
+            data = buffer.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="CometOS-current.zip"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        super().do_GET()
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/sync":
+            self.send_error(404)
+            return
+
+        origin = self.headers.get("Origin", "")
+        if urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+            self.send_json(403, {"ok": False, "error": "Sync must be started from the local Test Hub page."})
+            return
+
+        try:
+            count = self.sync_from_github()
+            self.send_json(200, {
+                "ok": True,
+                "updated": count,
+                "message": f"Synced {count} files from {GITHUB_REPO} ({GITHUB_BRANCH})."
+            })
+        except Exception as error:
+            self.send_json(500, {"ok": False, "error": str(error)})
+
+    def sync_from_github(self):
+        url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
+        request = urllib.request.Request(url, headers={"User-Agent": "CometOS-Test-Hub/1.0"})
+        with urllib.request.urlopen(request, timeout=90) as response:
+            archive_data = response.read()
+
+        updated = 0
+        backup_root = self.hub_dir / ".sync-backups" / time.strftime("%Y%m%d-%H%M%S")
+
+        with tempfile.TemporaryDirectory(prefix="cometos-sync-") as temporary:
+            extracted = Path(temporary).resolve()
+            with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
+                for info in archive.infolist():
+                    member = PurePosixPath(info.filename)
+                    if len(member.parts) < 2 or member.is_absolute() or ".." in member.parts:
+                        continue
+                    if any(part in EXCLUDED for part in member.parts):
+                        continue
+                    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                        continue
+
+                    relative = Path(*member.parts[1:])
+                    destination = (extracted / relative).resolve()
+                    if os.path.commonpath((str(extracted), str(destination))) != str(extracted):
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as source, destination.open("wb") as target:
+                        shutil.copyfileobj(source, target)
+
+            if not (extracted / "index.html").is_file():
+                raise RuntimeError("GitHub archive did not contain index.html at its root. Check the repository's main branch.")
+
+            for source in extracted.rglob("*"):
+                if not source.is_file():
+                    continue
+                relative = source.relative_to(extracted)
+                target = self.root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+
+                if target.exists():
+                    backup = backup_root / relative
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target, backup)
+
+                shutil.copy2(source, target)
+                updated += 1
+
+        return updated
+
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("project", help="Path to your CometOS project folder")
-    ap.add_argument("--port", type=int, default=8765)
-    args = ap.parse_args()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("project", help="Path to your CometOS project folder")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+
     root = Path(args.project).expanduser().resolve()
     if not (root / "index.html").is_file():
         raise SystemExit(f"Could not find index.html in: {root}")
-    HandlerClass = lambda *a, **kw: Handler(*a, root=root, **kw)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), HandlerClass)
-    print(f"\nCometOS Test Hub is running.")
+
+    hub_dir = Path(__file__).resolve().parent
+
+    def make_handler(*args, **kwargs):
+        return Handler(*args, root=root, hub_dir=hub_dir, **kwargs)
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler)
+    print("\nCometOS Test Hub is running.")
     print(f"Project: {root}")
     print(f"Hub:     http://127.0.0.1:{args.port}/")
     print(f"Preview: http://127.0.0.1:{args.port}/index.html")
+    print(f"GitHub:  https://github.com/{GITHUB_REPO}/tree/{GITHUB_BRANCH}")
     print("Only this PC can access it. Press Ctrl+C to stop.\n")
-    try: server.serve_forever()
-    except KeyboardInterrupt: print("\nHub stopped.")
-    finally: server.server_close()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nHub stopped.")
+    finally:
+        server.server_close()
 
-if __name__ == "__main__": main()
+
+if __name__ == "__main__":
+    main()
