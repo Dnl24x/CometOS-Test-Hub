@@ -23,7 +23,7 @@ def github_ssl_context():
             except OSError:
                 continue
         if pem_certs:
-            context.load_verify_locations(cadata="\\n".join(pem_certs))
+            context.load_verify_locations(cadata="\n".join(pem_certs))
 
     # Also use certifi when it is already installed; no extra package is required.
     try:
