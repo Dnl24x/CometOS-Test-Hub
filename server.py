@@ -5,6 +5,34 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 import argparse, io, json, os, shutil, stat, tempfile, time, urllib.request, zipfile
 
+
+def github_ssl_context():
+    """Use the operating system CA stores so HTTPS verification remains enabled."""
+    import ssl
+    context = ssl.create_default_context()
+
+    # On Windows, explicitly add certificates from both system stores.
+    # This helps Python installations whose bundled CA configuration is incomplete.
+    if hasattr(ssl, "enum_certificates"):
+        pem_certs = []
+        for store in ("ROOT", "CA"):
+            try:
+                for cert, encoding, trust in ssl.enum_certificates(store):
+                    if encoding == "x509_asn":
+                        pem_certs.append(ssl.DER_cert_to_PEM_cert(cert))
+            except OSError:
+                continue
+        if pem_certs:
+            context.load_verify_locations(cadata="\\n".join(pem_certs))
+
+    # Also use certifi when it is already installed; no extra package is required.
+    try:
+        import certifi
+        context.load_verify_locations(cafile=certifi.where())
+    except ImportError:
+        pass
+    return context
+
 GITHUB_REPO = "Dnl24x/CometOS-Desktop"
 GITHUB_BRANCH = "main"
 EXCLUDED = {".git", "node_modules", "target", ".sync-backups"}
@@ -92,7 +120,7 @@ class Handler(SimpleHTTPRequestHandler):
     def sync_from_github(self):
         url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
         request = urllib.request.Request(url, headers={"User-Agent": "CometOS-Test-Hub/1.0"})
-        with urllib.request.urlopen(request, timeout=90) as response:
+        with urllib.request.urlopen(request, timeout=90, context=github_ssl_context()) as response:
             archive_data = response.read()
 
         updated = 0
