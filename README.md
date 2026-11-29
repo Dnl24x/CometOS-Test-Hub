@@ -11,7 +11,7 @@ A tiny local preview server for the CometOS project. It uses only Python's stand
 5. Open `http://127.0.0.1:8765/` in Opera GX.
 
 The hub previews the real project folder. Save changes in VS Code and refresh the preview.
-Use **Export current project ZIP** to create a ZIP of the exact version you are testing, then upload that ZIP into ChatGPT so I can inspect and edit that same snapshot.
+Use **Export current project ZIP** to create a ZIP of the exact version you are testing.
 
 ## Important limitation
 
