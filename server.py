@@ -132,6 +132,14 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(502, {"error": str(error)})
             return
 
+        if path == "/api/sync-preview":
+            try:
+                preview = self.preview_sync_from_github()
+                self.send_json(200, {"ok": True, **preview})
+            except Exception as error:
+                self.send_json(502, {"ok": False, "error": str(error)})
+            return
+
         if path == "/api/status":
             self.send_json(200, {
                 "project": self.root.name,
@@ -180,7 +188,12 @@ class Handler(SimpleHTTPRequestHandler):
 
         try:
             if path == "/api/sync":
-                result = self.sync_from_github()
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                expected_commit = payload.get("expected_commit")
+                if not expected_commit:
+                    raise RuntimeError("Run a sync preview before applying changes.")
+                result = self.sync_from_github(expected_commit)
                 self.send_json(200, {
                     "ok": True,
                     "updated": result["updated"],
@@ -269,7 +282,61 @@ class Handler(SimpleHTTPRequestHandler):
         }).decode("utf-8"))
         return payload["sha"]
 
-    def sync_from_github(self):
+    def preview_sync_from_github(self):
+        """Compare GitHub with the local project without changing any files."""
+        commit = expected_commit or self.get_project_latest()
+        if self.get_project_latest() != commit:
+            raise RuntimeError("GitHub changed after the preview. Please preview the sync again.")
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
+        archive_data = github_download(url, timeout=90, headers={
+            "User-Agent": "CometOS-Test-Hub/1.3",
+            "Accept": "application/vnd.github+json"
+        })
+        manifest_path = self.hub_dir / ".sync-manifest.json"
+        try:
+            previous = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+        except (OSError, json.JSONDecodeError):
+            previous = {}
+        previous_files = set(previous.get("files", []))
+        added, changed, unchanged = [], [], []
+        new_files = set()
+        with tempfile.TemporaryDirectory(prefix="cometos-preview-") as temporary:
+            extracted = Path(temporary).resolve()
+            with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
+                for info in archive.infolist():
+                    member = PurePosixPath(info.filename)
+                    if len(member.parts) < 2 or member.is_absolute() or ".." in member.parts:
+                        continue
+                    if any(part in EXCLUDED for part in member.parts) or info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                        continue
+                    relative_posix = PurePosixPath(*member.parts[1:])
+                    relative = Path(*relative_posix.parts)
+                    destination = (extracted / relative).resolve()
+                    if os.path.commonpath((str(extracted), str(destination))) != str(extracted):
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as source, destination.open("wb") as target:
+                        shutil.copyfileobj(source, target)
+                    name = relative_posix.as_posix()
+                    new_files.add(name)
+                    local = self.root / relative
+                    if not local.exists():
+                        added.append(name)
+                    elif local.is_file() and local.read_bytes() == destination.read_bytes():
+                        unchanged.append(name)
+                    else:
+                        changed.append(name)
+            if not (extracted / "index.html").is_file():
+                raise RuntimeError("GitHub archive did not contain index.html at its root.")
+        return {
+            "commit": commit,
+            "added": sorted(added),
+            "changed": sorted(changed),
+            "removed": sorted(previous_files - new_files),
+            "unchanged": len(unchanged)
+        }
+
+    def sync_from_github(self, expected_commit=None):
         # Resolve the branch to an immutable commit first. This avoids stale branch-archive
         # cache responses and makes the version shown in the result verifiable.
         commit = self.get_project_latest()
