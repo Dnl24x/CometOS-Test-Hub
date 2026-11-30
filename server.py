@@ -203,7 +203,9 @@ class Handler(SimpleHTTPRequestHandler):
                 })
                 # Restart after the response has been sent so the updated server.py is loaded.
                 self.server.restart_requested = True
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                # Give the HTTP handler time to flush the successful update response
+                # before stopping the listening server and launching the new process.
+                threading.Timer(1.5, self.server.shutdown).start()
         except Exception as error:
             self.send_json(500, {"ok": False, "error": str(error)})
 
