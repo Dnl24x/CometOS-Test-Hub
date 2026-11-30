@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local-only CometOS Test Hub with one-way sync from the public GitHub repo."""
+"""Local-only Website Test Hub with one-way sync from the public Desktop repository."""
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
@@ -35,7 +35,7 @@ def github_ssl_context():
 
 def github_download(url, timeout=90, headers=None):
     """Download GitHub content with verified TLS; use Windows Schannel as fallback."""
-    request = urllib.request.Request(url, headers=headers or {"User-Agent": "CometOS-Test-Hub/1.2"})
+    request = urllib.request.Request(url, headers=headers or {"User-Agent": "Website-Test-Hub/1.4"})
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=github_ssl_context()) as response:
             return response.read()
@@ -49,13 +49,13 @@ def github_download(url, timeout=90, headers=None):
         if not powershell:
             raise RuntimeError(f"Python HTTPS failed ({python_error}); PowerShell is unavailable for the Windows certificate-store fallback.") from python_error
 
-        with tempfile.TemporaryDirectory(prefix="cometos-https-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="website_test_hub-https-") as temporary:
             output = Path(temporary) / "download.bin"
             env = os.environ.copy()
-            env["COMETOS_DOWNLOAD_URL"] = url
-            env["COMETOS_DOWNLOAD_PATH"] = str(output)
+            env["WEBSITE_TEST_HUB_DOWNLOAD_URL"] = url
+            env["WEBSITE_TEST_HUB_DOWNLOAD_PATH"] = str(output)
             header_lines = []
-            for key, value in (headers or {"User-Agent": "CometOS-Test-Hub/1.2"}).items():
+            for key, value in (headers or {"User-Agent": "Website-Test-Hub/1.4"}).items():
                 safe_key = key.replace("'", "''")
                 safe_value = value.replace("'", "''")
                 header_lines.append(f"'{safe_key}'='{safe_value}'")
@@ -64,8 +64,8 @@ def github_download(url, timeout=90, headers=None):
                 "$ErrorActionPreference='Stop'; "
                 "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
                 f"$headers = @{{{header_map}}}; "
-                "Invoke-WebRequest -UseBasicParsing -Uri $env:COMETOS_DOWNLOAD_URL "
-                "-Headers $headers -OutFile $env:COMETOS_DOWNLOAD_PATH"
+                "Invoke-WebRequest -UseBasicParsing -Uri $env:WEBSITE_TEST_HUB_DOWNLOAD_URL "
+                "-Headers $headers -OutFile $env:WEBSITE_TEST_HUB_DOWNLOAD_PATH"
             )
             result = subprocess.run(
                 [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
@@ -77,9 +77,9 @@ def github_download(url, timeout=90, headers=None):
             return output.read_bytes()
 
 
-GITHUB_REPO = "Dnl24x/CometOS-Desktop"
+GITHUB_REPO = "Dnl24x/Desktop"
 GITHUB_BRANCH = "main"
-HUB_REPO = "Dnl24x/CometOS-Test-Hub"
+HUB_REPO = "Dnl24x/Desktop-Test-Hub"
 HUB_BRANCH = "main"
 HUB_EXCLUDED = {".git", "__pycache__", ".hub-backups", ".sync-backups"}
 EXCLUDED = {".git", "node_modules", "target", ".sync-backups"}
@@ -108,7 +108,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path in ("/", "/**"):
             page = self.hub_dir / "hub.html"
             if not page.is_file():
-                self.send_error(404, "hub.html is missing from the Test Hub folder")
+                self.send_error(404, "hub.html is missing from the Website Test Hub folder")
                 return
             data = page.read_bytes()
             self.send_response(200)
@@ -165,7 +165,7 @@ class Handler(SimpleHTTPRequestHandler):
             data = buffer.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Disposition", 'attachment; filename="CometOS-current.zip"')
+            self.send_header("Content-Disposition", 'attachment; filename="Desktop-current.zip"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -177,7 +177,7 @@ class Handler(SimpleHTTPRequestHandler):
     def get_hub_latest(self):
         url = f"https://api.github.com/repos/{HUB_REPO}/commits/{HUB_BRANCH}"
         payload = json.loads(github_download(url, timeout=20, headers={
-            "User-Agent": "CometOS-Test-Hub/1.2",
+            "User-Agent": "Website-Test-Hub/1.4",
             "Accept": "application/vnd.github+json"
         }).decode("utf-8"))
         return payload["sha"]
@@ -190,7 +190,7 @@ class Handler(SimpleHTTPRequestHandler):
 
         origin = self.headers.get("Origin", "")
         if urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
-            self.send_json(403, {"ok": False, "error": "This action must be started from the local Test Hub page."})
+            self.send_json(403, {"ok": False, "error": "This action must be started from the local Website Test Hub page."})
             return
 
         try:
@@ -225,7 +225,7 @@ class Handler(SimpleHTTPRequestHandler):
                 marker = self.hub_dir / ".hub-version"
                 installed = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
                 if installed == latest:
-                    self.send_json(200, {"ok": True, "updated": False, "version": latest[:7], "message": "Test Hub is already up to date."})
+                    self.send_json(200, {"ok": True, "updated": False, "version": latest[:7], "message": "Website Test Hub is already up to date."})
                     return
                 count = self.install_hub_update(latest)
                 self.send_json(200, {
@@ -233,7 +233,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "updated": True,
                     "version": latest[:7],
                     "files": count,
-                    "message": f"Updated Test Hub to {latest[:7]}. Restarting automatically…"
+                    "message": f"Updated Website Test Hub to {latest[:7]}. Restarting automatically…"
                 })
                 # Restart after the response has been sent so the updated server.py is loaded.
                 self.server.restart_requested = True
@@ -245,11 +245,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def install_hub_update(self, latest):
         url = f"https://github.com/{HUB_REPO}/archive/refs/heads/{HUB_BRANCH}.zip"
-        archive_data = github_download(url, timeout=90, headers={"User-Agent": "CometOS-Test-Hub/1.2"})
+        archive_data = github_download(url, timeout=90, headers={"User-Agent": "Website-Test-Hub/1.4"})
 
         backup_root = self.hub_dir / ".hub-backups" / time.strftime("%Y%m%d-%H%M%S")
         installed = 0
-        with tempfile.TemporaryDirectory(prefix="cometos-hub-update-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="website_test_hub-hub-update-") as temporary:
             extracted = Path(temporary).resolve()
             with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
                 for info in archive.infolist():
@@ -269,7 +269,7 @@ class Handler(SimpleHTTPRequestHandler):
                         shutil.copyfileobj(source, target)
 
             if not (extracted / "server.py").is_file() or not (extracted / "hub.html").is_file():
-                raise RuntimeError("The latest GitHub archive is missing required Test Hub files.")
+                raise RuntimeError("The latest GitHub archive is missing required Website Test Hub files.")
 
             for source in extracted.rglob("*"):
                 if not source.is_file():
@@ -353,7 +353,7 @@ class Handler(SimpleHTTPRequestHandler):
     def get_project_latest(self):
         url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
         payload = json.loads(github_download(url, timeout=20, headers={
-            "User-Agent": "CometOS-Test-Hub/1.3",
+            "User-Agent": "Website-Test-Hub/1.4",
             "Accept": "application/vnd.github+json"
         }).decode("utf-8"))
         return payload["sha"]
@@ -363,7 +363,7 @@ class Handler(SimpleHTTPRequestHandler):
         commit = self.get_project_latest()
         url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
         archive_data = github_download(url, timeout=90, headers={
-            "User-Agent": "CometOS-Test-Hub/1.3",
+            "User-Agent": "Website-Test-Hub/1.4",
             "Accept": "application/vnd.github+json"
         })
         manifest_path = self.hub_dir / ".sync-manifest.json"
@@ -374,7 +374,7 @@ class Handler(SimpleHTTPRequestHandler):
         previous_files = set(previous.get("files", []))
         added, changed, unchanged = [], [], []
         new_files = set()
-        with tempfile.TemporaryDirectory(prefix="cometos-preview-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="website_test_hub-preview-") as temporary:
             extracted = Path(temporary).resolve()
             with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
                 for info in archive.infolist():
@@ -417,7 +417,7 @@ class Handler(SimpleHTTPRequestHandler):
             raise RuntimeError("GitHub changed after the preview. Please preview the sync again.")
         url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
         archive_data = github_download(url, timeout=90, headers={
-            "User-Agent": "CometOS-Test-Hub/1.3",
+            "User-Agent": "Website-Test-Hub/1.4",
             "Accept": "application/vnd.github+json"
         })
 
@@ -434,7 +434,7 @@ class Handler(SimpleHTTPRequestHandler):
         new_files = set()
         backup_root = self.hub_dir / ".sync-backups" / time.strftime("%Y%m%d-%H%M%S")
 
-        with tempfile.TemporaryDirectory(prefix="cometos-sync-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="website_test_hub-sync-") as temporary:
             extracted = Path(temporary).resolve()
             with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
                 for info in archive.infolist():
@@ -483,7 +483,7 @@ class Handler(SimpleHTTPRequestHandler):
                 shutil.copy2(source, target)
                 updated += 1
 
-            # Remove only files that the previous Test Hub sync explicitly managed.
+            # Remove only files that the previous Website Test Hub sync explicitly managed.
             # Untracked/local-only files in the user's project folder are never deleted.
             for old_name in sorted(previous_files - new_files):
                 old_relative = PurePosixPath(old_name)
@@ -516,7 +516,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("project", help="Path to your CometOS project folder")
+    parser.add_argument("project", help="Path to your Desktop project folder")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
@@ -531,7 +531,7 @@ def main():
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler)
     server.restart_requested = False
-    print("\nCometOS Test Hub is running.")
+    print("\nWebsite Test Hub is running.")
     print(f"Project: {root}")
     print(f"Hub:     http://127.0.0.1:{args.port}/")
     print(f"Preview: http://127.0.0.1:{args.port}/index.html")
@@ -545,7 +545,7 @@ def main():
         server.server_close()
 
     if server.restart_requested:
-        print("Test Hub update installed. Restarting automatically…")
+        print("Website Test Hub update installed. Restarting automatically…")
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), str(root), "--port", str(args.port)],
             cwd=str(hub_dir)
