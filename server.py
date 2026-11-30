@@ -33,6 +33,50 @@ def github_ssl_context():
         pass
     return context
 
+def github_download(url, timeout=90, headers=None):
+    """Download GitHub content with verified TLS; use Windows Schannel as fallback."""
+    request = urllib.request.Request(url, headers=headers or {"User-Agent": "CometOS-Test-Hub/1.2"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=github_ssl_context()) as response:
+            return response.read()
+    except Exception as python_error:
+        if os.name != "nt":
+            raise
+
+        # PowerShell uses Windows Schannel and the Windows trusted-root store.
+        # Certificate validation stays enabled; this is not an insecure TLS bypass.
+        powershell = shutil.which("powershell.exe") or shutil.which("powershell")
+        if not powershell:
+            raise RuntimeError(f"Python HTTPS failed ({python_error}); PowerShell is unavailable for the Windows certificate-store fallback.") from python_error
+
+        with tempfile.TemporaryDirectory(prefix="cometos-https-") as temporary:
+            output = Path(temporary) / "download.bin"
+            env = os.environ.copy()
+            env["COMETOS_DOWNLOAD_URL"] = url
+            env["COMETOS_DOWNLOAD_PATH"] = str(output)
+            header_lines = []
+            for key, value in (headers or {"User-Agent": "CometOS-Test-Hub/1.2"}).items():
+                safe_key = key.replace("'", "''")
+                safe_value = value.replace("'", "''")
+                header_lines.append(f"'{safe_key}'='{safe_value}'")
+            header_map = ";".join(header_lines)
+            script = (
+                "$ErrorActionPreference='Stop'; "
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+                f"$headers = @{{{header_map}}}; "
+                "Invoke-WebRequest -UseBasicParsing -Uri $env:COMETOS_DOWNLOAD_URL "
+                "-Headers $headers -OutFile $env:COMETOS_DOWNLOAD_PATH"
+            )
+            result = subprocess.run(
+                [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                capture_output=True, text=True, timeout=timeout + 15, env=env
+            )
+            if result.returncode != 0 or not output.is_file():
+                detail = (result.stderr or result.stdout or "PowerShell download failed").strip()
+                raise RuntimeError(f"Python HTTPS failed ({python_error}); Windows certificate-store fallback failed: {detail}") from python_error
+            return output.read_bytes()
+
+
 GITHUB_REPO = "Dnl24x/CometOS-Desktop"
 GITHUB_BRANCH = "main"
 HUB_REPO = "Dnl24x/CometOS-Test-Hub"
@@ -117,12 +161,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def get_hub_latest(self):
         url = f"https://api.github.com/repos/{HUB_REPO}/commits/{HUB_BRANCH}"
-        request = urllib.request.Request(url, headers={
-            "User-Agent": "CometOS-Test-Hub/1.1",
+        payload = json.loads(github_download(url, timeout=20, headers={
+            "User-Agent": "CometOS-Test-Hub/1.2",
             "Accept": "application/vnd.github+json"
-        })
-        with urllib.request.urlopen(request, timeout=20, context=github_ssl_context()) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        }).decode("utf-8"))
         return payload["sha"]
 
     def do_POST(self):
@@ -167,9 +209,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def install_hub_update(self, latest):
         url = f"https://github.com/{HUB_REPO}/archive/refs/heads/{HUB_BRANCH}.zip"
-        request = urllib.request.Request(url, headers={"User-Agent": "CometOS-Test-Hub/1.1"})
-        with urllib.request.urlopen(request, timeout=90, context=github_ssl_context()) as response:
-            archive_data = response.read()
+        archive_data = github_download(url, timeout=90, headers={"User-Agent": "CometOS-Test-Hub/1.2"})
 
         backup_root = self.hub_dir / ".hub-backups" / time.strftime("%Y%m%d-%H%M%S")
         installed = 0
@@ -213,9 +253,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def sync_from_github(self):
         url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
-        request = urllib.request.Request(url, headers={"User-Agent": "CometOS-Test-Hub/1.0"})
-        with urllib.request.urlopen(request, timeout=90, context=github_ssl_context()) as response:
-            archive_data = response.read()
+        archive_data = github_download(url, timeout=90, headers={"User-Agent": "CometOS-Test-Hub/1.2"})
 
         updated = 0
         backup_root = self.hub_dir / ".sync-backups" / time.strftime("%Y%m%d-%H%M%S")
