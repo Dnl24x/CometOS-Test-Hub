@@ -1,12 +1,12 @@
-# CometOS Test Hub
+# Desktop Test Hub
 
-A tiny local preview server for the CometOS project. It uses only Python's standard library.
+A tiny local preview server for the Desktop project. It uses only Python's standard library.
 
 ## Start it
 
 1. Download this repository using the green **Code → Download ZIP** button.
 2. Extract the ZIP.
-3. Open `start-hub.bat` in Notepad and replace the example project path with your actual CometOS folder path.
+3. Open `start-hub.bat` in Notepad and replace the example project path with your actual Desktop folder path.
 4. Double-click `start-hub.bat`.
 5. Open `http://127.0.0.1:8765/` in Opera GX.
 
