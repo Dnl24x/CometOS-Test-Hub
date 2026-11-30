@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CometOS Test Hub</title>
+<title>Website Test Hub</title>
 <style>
 :root{color-scheme:dark;font-family:Inter,Segoe UI,sans-serif;background:#0c101b;color:#eef2ff}
 *{box-sizing:border-box}
@@ -48,7 +48,7 @@ small{color:#91a0b9}
 </style>
 </head>
 <body>
-<header><div><h1>☄ CometOS Test Hub</h1><p>Local preview of your actual project folder</p></div><small id="status">Connecting…</small></header>
+<header><div><h1>Website Test Hub</h1><p>Local preview of your actual project folder</p></div><small id="status">Connecting…</small></header>
 <main>
 <div class="bar">
 <button class="primary" id="sync-button" onclick="previewSyncFromGitHub()">↓ Preview GitHub sync</button>
@@ -57,18 +57,18 @@ small{color:#91a0b9}
 <button onclick="refreshPreview()">Refresh preview</button>
 <button onclick="loadBackups()">Backup manager</button>
 </div>
-<section class="update-panel" aria-label="Test Hub updates">
-<div><strong>Test Hub updates</strong><small id="version-label">Checking installed version…</small></div>
+<section class="update-panel" aria-label="Website Test Hub updates">
+<div><strong>Website Test Hub updates</strong><small id="version-label">Checking installed version…</small></div>
 <button id="update-button" onclick="updateHub()">Check &amp; update</button>
 <label class="toggle"><input id="auto-update" type="checkbox"> Auto-update</label>
 <div id="update-status" role="status">Auto-update is off.</div>
 </section>
-<div id="sync-result">Sync source: Dnl24x/CometOS-Desktop · main</div>
+<div id="sync-result">Sync source: Dnl24x/Desktop · main</div>
 <section id="sync-preview" aria-live="polite"></section>
-<section id="backup-panel" aria-live="polite"><h2>Backup manager</h2><p>Previous versions saved before GitHub syncs. Restoring a backup puts those files back into your CometOS project.</p><div class="bar"><button onclick="loadBackups()">Refresh backups</button></div><div id="backup-list" class="backup-list"><small>Loading backups…</small></div><div id="backup-status" role="status"></div></section>
+<section id="backup-panel" aria-live="polite"><h2>Backup manager</h2><p>Previous versions saved before GitHub syncs. Restoring a backup puts those files back into your Desktop project.</p><div class="bar"><button onclick="loadBackups()">Refresh backups</button></div><div id="backup-list" class="backup-list"><small>Loading backups…</small></div><div id="backup-status" role="status"></div></section>
 <div class="frame" id="preview-frame"><div class="framehead"><span>LIVE PROJECT PREVIEW</span><span>127.0.0.1 · local only <button class="fullscreen-button" id="fullscreen-button" onclick="togglePreviewFullscreen()">⛶ Fullscreen</button></span></div>
 <iframe id="preview" src="/index.html"></iframe></div>
-<p><small>Sync downloads the latest CometOS files from the public GitHub main branch. Matching local files are backed up in the Test Hub folder before replacement. Files that exist only locally are left untouched.</small></p>
+<p><small>Sync downloads the latest Desktop files from the public GitHub main branch. Matching local files are backed up in the Website Test Hub folder before replacement. Files that exist only locally are left untouched.</small></p>
 </main>
 <script>
 const result = document.getElementById('sync-result');
@@ -77,7 +77,8 @@ const updateButton = document.getElementById('update-button');
 const updateStatus = document.getElementById('update-status');
 const versionLabel = document.getElementById('version-label');
 const autoUpdate = document.getElementById('auto-update');
-const AUTO_KEY = 'cometos.testhub.autoUpdate.v1';
+const AUTO_KEY = 'website.testhub.autoUpdate.v1';
+const LEGACY_AUTO_KEY = 'cometos.testhub.autoUpdate.v1';
 let updateBusy = false;
 
 function refreshPreview() {
@@ -118,7 +119,7 @@ function renderFileGroup(title, files, emptyText) {
 async function previewSyncFromGitHub() {
   syncButton.disabled = true;
   syncButton.textContent = 'Checking changes…';
-  result.textContent = 'Comparing your local CometOS folder with GitHub…';
+  result.textContent = 'Comparing your local Desktop folder with GitHub…';
   const panel = document.getElementById('sync-preview');
   panel.style.display = 'none';
   try {
@@ -186,7 +187,7 @@ async function loadBackups() {
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load backups.');
     if (!data.backups.length) {
-      list.innerHTML = '<small>No sync backups yet. Test Hub creates them automatically before replacing or removing files.</small>';
+      list.innerHTML = '<small>No sync backups yet. Website Test Hub creates them automatically before replacing or removing files.</small>';
       return;
     }
     list.innerHTML = data.backups.map(backup =>
@@ -200,7 +201,7 @@ async function loadBackups() {
 }
 
 async function restoreBackup(id) {
-  if (!confirm('Restore this backup into your CometOS project? Files in the backup will replace matching current files. Current versions of those files will first be saved as a new safety backup.')) return;
+  if (!confirm('Restore this backup into your Desktop project? Files in the backup will replace matching current files. Current versions of those files will first be saved as a new safety backup.')) return;
   const status = document.getElementById('backup-status');
   status.textContent = 'Restoring backup…';
   try {
@@ -232,12 +233,12 @@ async function updateHub(automatic = false) {
   if (updateBusy) return;
   updateBusy = true;
   updateButton.disabled = true;
-  updateStatus.textContent = automatic ? 'Auto-update found a new version. Installing…' : 'Checking GitHub for a Test Hub update…';
+  updateStatus.textContent = automatic ? 'Auto-update found a new version. Installing…' : 'Checking GitHub for a Website Test Hub update…';
   let updateRequestStarted = false;
   try {
     const check = await checkHubUpdate();
     if (!check.available) {
-      updateStatus.textContent = 'Test Hub is already up to date.';
+      updateStatus.textContent = 'Website Test Hub is already up to date.';
       return;
     }
     updateRequestStarted = true;
@@ -259,9 +260,11 @@ async function updateHub(automatic = false) {
   }
 }
 
-autoUpdate.checked = localStorage.getItem(AUTO_KEY) === 'on';
+autoUpdate.checked = localStorage.getItem(AUTO_KEY) === 'on' ||
+  (!localStorage.getItem(AUTO_KEY) && localStorage.getItem(LEGACY_AUTO_KEY) === 'on');
 autoUpdate.addEventListener('change', () => {
   localStorage.setItem(AUTO_KEY, autoUpdate.checked ? 'on' : 'off');
+  localStorage.removeItem(LEGACY_AUTO_KEY);
   updateStatus.textContent = autoUpdate.checked
     ? 'Auto-update is on. This hub will check for updates every 30 minutes.'
     : 'Auto-update is off. Updates will only be installed when you press the button.';
@@ -275,8 +278,8 @@ fetch('/api/status').then(r=>r.json()).then(s=>{
 });
 
 checkHubUpdate().then(data=>{
-  if (data.available) updateStatus.textContent = 'A Test Hub update is available.';
-  else if (!autoUpdate.checked) updateStatus.textContent = 'Test Hub is up to date. Auto-update is off.';
+  if (data.available) updateStatus.textContent = 'A Website Test Hub update is available.';
+  else if (!autoUpdate.checked) updateStatus.textContent = 'Website Test Hub is up to date. Auto-update is off.';
 }).catch(error=>{
   versionLabel.textContent = 'Version information unavailable';
   updateStatus.textContent = 'Could not check for updates: ' + error.message;
