@@ -140,6 +140,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(502, {"ok": False, "error": str(error)})
             return
 
+        if path == "/api/backups":
+            try:
+                self.send_json(200, {"ok": True, "backups": self.list_sync_backups()})
+            except Exception as error:
+                self.send_json(500, {"ok": False, "error": str(error)})
+            return
+
         if path == "/api/status":
             self.send_json(200, {
                 "project": self.root.name,
@@ -177,7 +184,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ("/api/sync", "/api/hub-update"):
+        if path not in ("/api/sync", "/api/hub-update", "/api/backup-restore"):
             self.send_error(404)
             return
 
@@ -187,6 +194,12 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         try:
+            if path == "/api/backup-restore":
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                result = self.restore_sync_backup(payload.get("backup_id", ""))
+                self.send_json(200, {"ok": True, **result})
+                return
             if path == "/api/sync":
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
@@ -273,6 +286,69 @@ class Handler(SimpleHTTPRequestHandler):
 
         (self.hub_dir / ".hub-version").write_text(latest, encoding="utf-8")
         return installed
+
+    def list_sync_backups(self):
+        """Return dated backup folders created by project sync and restore operations."""
+        backup_root = self.hub_dir / ".sync-backups"
+        if not backup_root.is_dir():
+            return []
+        backups = []
+        for folder in backup_root.iterdir():
+            if not folder.is_dir() or folder.is_symlink():
+                continue
+            files = [item for item in folder.rglob("*") if item.is_file() and not item.is_symlink()]
+            if not files:
+                continue
+            name = folder.name
+            try:
+                parsed = time.strptime(name[:15], "%Y%m%d-%H%M%S")
+                label = time.strftime("%d %b %Y, %H:%M:%S", parsed)
+            except ValueError:
+                label = name
+            kind = "Restore safety copy" if name.startswith("restore-") else "Sync backup"
+            backups.append({"id": name, "label": label, "kind": kind, "files": len(files), "sort": folder.stat().st_mtime})
+        backups.sort(key=lambda item: item["sort"], reverse=True)
+        for item in backups:
+            item.pop("sort", None)
+        return backups
+
+    def restore_sync_backup(self, backup_id):
+        """Restore a selected backup, preserving current matching files first."""
+        if not isinstance(backup_id, str) or not backup_id or Path(backup_id).name != backup_id or backup_id in (".", ".."):
+            raise RuntimeError("Invalid backup selection.")
+        backup_root = (self.hub_dir / ".sync-backups").resolve()
+        source_root = (backup_root / backup_id).resolve()
+        if os.path.commonpath((str(backup_root), str(source_root))) != str(backup_root):
+            raise RuntimeError("The selected backup is outside the backup folder.")
+        if not source_root.is_dir() or source_root.is_symlink():
+            raise RuntimeError("That backup no longer exists.")
+        files = [item for item in source_root.rglob("*") if item.is_file() and not item.is_symlink()]
+        if not files:
+            raise RuntimeError("That backup contains no restorable files.")
+        safety_name = "restore-" + time.strftime("%Y%m%d-%H%M%S")
+        safety_root = backup_root / safety_name
+        if safety_root.exists():
+            safety_name += "-" + str(int(time.time() * 1000))
+            safety_root = backup_root / safety_name
+        restored = 0
+        for source in files:
+            relative = source.relative_to(source_root)
+            target = (self.root / relative).resolve()
+            if os.path.commonpath((str(self.root), str(target))) != str(self.root):
+                raise RuntimeError("Backup contains an unsafe file path.")
+            if target.exists():
+                if not target.is_file():
+                    raise RuntimeError(f"Cannot restore over a directory: {relative.as_posix()}")
+                safety_target = safety_root / relative
+                safety_target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, safety_target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            restored += 1
+        return {
+            "restored": restored,
+            "message": f"Restored {restored} file{'s' if restored != 1 else ''}. Current matching files were saved in a new restore safety backup."
+        }
 
     def get_project_latest(self):
         url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
