@@ -35,6 +35,9 @@ def github_ssl_context():
 
 GITHUB_REPO = "Dnl24x/CometOS-Desktop"
 GITHUB_BRANCH = "main"
+HUB_REPO = "Dnl24x/CometOS-Test-Hub"
+HUB_BRANCH = "main"
+HUB_EXCLUDED = {".git", "__pycache__", ".hub-backups", ".sync-backups"}
 EXCLUDED = {".git", "node_modules", "target", ".sync-backups"}
 
 
@@ -71,6 +74,20 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if path == "/api/hub-update-check":
+            try:
+                latest = self.get_hub_latest()
+                marker = self.hub_dir / ".hub-version"
+                installed = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+                self.send_json(200, {
+                    "installed": installed[:7] if installed else "Untracked",
+                    "latest": latest[:7],
+                    "available": installed != latest
+                })
+            except Exception as error:
+                self.send_json(502, {"error": str(error)})
+            return
+
         if path == "/api/status":
             self.send_json(200, {
                 "project": self.root.name,
@@ -97,25 +114,99 @@ class Handler(SimpleHTTPRequestHandler):
 
         super().do_GET()
 
+
+    def get_hub_latest(self):
+        url = f"https://api.github.com/repos/{HUB_REPO}/commits/{HUB_BRANCH}"
+        request = urllib.request.Request(url, headers={
+            "User-Agent": "CometOS-Test-Hub/1.1",
+            "Accept": "application/vnd.github+json"
+        })
+        with urllib.request.urlopen(request, timeout=20, context=github_ssl_context()) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return payload["sha"]
+
     def do_POST(self):
-        if urlparse(self.path).path != "/api/sync":
+        path = urlparse(self.path).path
+        if path not in ("/api/sync", "/api/hub-update"):
             self.send_error(404)
             return
 
         origin = self.headers.get("Origin", "")
         if urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
-            self.send_json(403, {"ok": False, "error": "Sync must be started from the local Test Hub page."})
+            self.send_json(403, {"ok": False, "error": "This action must be started from the local Test Hub page."})
             return
 
         try:
-            count = self.sync_from_github()
-            self.send_json(200, {
-                "ok": True,
-                "updated": count,
-                "message": f"Synced {count} files from {GITHUB_REPO} ({GITHUB_BRANCH})."
-            })
+            if path == "/api/sync":
+                count = self.sync_from_github()
+                self.send_json(200, {
+                    "ok": True,
+                    "updated": count,
+                    "message": f"Synced {count} files from {GITHUB_REPO} ({GITHUB_BRANCH})."
+                })
+            else:
+                latest = self.get_hub_latest()
+                marker = self.hub_dir / ".hub-version"
+                installed = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+                if installed == latest:
+                    self.send_json(200, {"ok": True, "updated": False, "version": latest[:7], "message": "Test Hub is already up to date."})
+                    return
+                count = self.install_hub_update(latest)
+                self.send_json(200, {
+                    "ok": True,
+                    "updated": True,
+                    "version": latest[:7],
+                    "files": count,
+                    "message": f"Updated Test Hub to {latest[:7]}. Restart the hub to finish applying server changes."
+                })
         except Exception as error:
             self.send_json(500, {"ok": False, "error": str(error)})
+
+    def install_hub_update(self, latest):
+        url = f"https://github.com/{HUB_REPO}/archive/refs/heads/{HUB_BRANCH}.zip"
+        request = urllib.request.Request(url, headers={"User-Agent": "CometOS-Test-Hub/1.1"})
+        with urllib.request.urlopen(request, timeout=90, context=github_ssl_context()) as response:
+            archive_data = response.read()
+
+        backup_root = self.hub_dir / ".hub-backups" / time.strftime("%Y%m%d-%H%M%S")
+        installed = 0
+        with tempfile.TemporaryDirectory(prefix="cometos-hub-update-") as temporary:
+            extracted = Path(temporary).resolve()
+            with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
+                for info in archive.infolist():
+                    member = PurePosixPath(info.filename)
+                    if len(member.parts) < 2 or member.is_absolute() or ".." in member.parts:
+                        continue
+                    if any(part in HUB_EXCLUDED for part in member.parts):
+                        continue
+                    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                        continue
+                    relative = Path(*member.parts[1:])
+                    destination = (extracted / relative).resolve()
+                    if os.path.commonpath((str(extracted), str(destination))) != str(extracted):
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as source, destination.open("wb") as target:
+                        shutil.copyfileobj(source, target)
+
+            if not (extracted / "server.py").is_file() or not (extracted / "hub.html").is_file():
+                raise RuntimeError("The latest GitHub archive is missing required Test Hub files.")
+
+            for source in extracted.rglob("*"):
+                if not source.is_file():
+                    continue
+                relative = source.relative_to(extracted)
+                target = self.hub_dir / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    backup = backup_root / relative
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target, backup)
+                shutil.copy2(source, target)
+                installed += 1
+
+        (self.hub_dir / ".hub-version").write_text(latest, encoding="utf-8")
+        return installed
 
     def sync_from_github(self):
         url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
