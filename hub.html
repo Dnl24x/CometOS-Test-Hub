@@ -112,7 +112,8 @@ async function updateHub(automatic = false) {
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || 'Update failed.');
     await checkHubUpdate();
-    updateStatus.textContent = data.message + ' Restart start-hub.bat to apply server changes.';
+    updateStatus.textContent = data.message + ' Reconnecting…';
+    setTimeout(() => location.reload(), 2500);
   } catch (error) {
     updateStatus.textContent = 'Update check failed: ' + error.message;
   } finally {

@@ -3,7 +3,7 @@
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
-import argparse, io, json, os, shutil, stat, tempfile, time, urllib.request, zipfile
+import argparse, io, json, os, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 
 
 def github_ssl_context():
@@ -157,8 +157,11 @@ class Handler(SimpleHTTPRequestHandler):
                     "updated": True,
                     "version": latest[:7],
                     "files": count,
-                    "message": f"Updated Test Hub to {latest[:7]}. Restart the hub to finish applying server changes."
+                    "message": f"Updated Test Hub to {latest[:7]}. Restarting automatically…"
                 })
+                # Restart after the response has been sent so the updated server.py is loaded.
+                self.server.restart_requested = True
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
         except Exception as error:
             self.send_json(500, {"ok": False, "error": str(error)})
 
@@ -274,6 +277,7 @@ def main():
         return Handler(*args, root=root, hub_dir=hub_dir, **kwargs)
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler)
+    server.restart_requested = False
     print("\nCometOS Test Hub is running.")
     print(f"Project: {root}")
     print(f"Hub:     http://127.0.0.1:{args.port}/")
@@ -286,6 +290,13 @@ def main():
         print("\nHub stopped.")
     finally:
         server.server_close()
+
+    if server.restart_requested:
+        print("Test Hub update installed. Restarting automatically…")
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), str(root), "--port", str(args.port)],
+            cwd=str(hub_dir)
+        )
 
 
 if __name__ == "__main__":
