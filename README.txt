@@ -1,29 +1,33 @@
-# CometOS Test Hub
+# Website Test Hub
 
-A small local preview server and one-way GitHub sync tool for CometOS. It uses only Python's standard library.
+A local preview dashboard and one-way GitHub sync tool for the Desktop project. It uses only Python's standard library.
 
 ## Start it
 
-1. Extract this folder somewhere convenient.
-2. Open `start-hub.bat` in Notepad and set `PROJECT` to the folder that directly contains your CometOS `index.html`.
+1. Download this repository and extract it somewhere convenient.
+2. Open `start-hub.bat` in Notepad and set `PROJECT` to the folder that directly contains your Desktop `index.html`.
 3. Double-click `start-hub.bat`.
 4. Open http://127.0.0.1:8765/ in your browser.
 
 ## Sync from GitHub
 
-The dashboard's **Sync from GitHub** button downloads the latest archive from:
+The dashboard previews and syncs the public repository:
 
-- Repository: https://github.com/Dnl24x/CometOS-Desktop
+- Project: https://github.com/Dnl24x/Desktop
 - Branch: `main`
 
-It copies repository files into your local CometOS project folder. Files with matching names are backed up under `.sync-backups` inside the Test Hub folder before being replaced. Files that exist only in your local folder are not deleted.
+Choose **Preview GitHub sync** to review changes before applying them. Files being replaced are backed up in the Website Test Hub folder. Only files explicitly tracked by a previous hub sync are eligible for removal when they disappear from the repository; local-only files are left untouched.
 
-**Important:** Sync is one-way (GitHub to your PC). It does not upload local edits to GitHub. If you have local changes you want to keep, commit/push them first or make a separate copy before syncing.
+Sync is one-way (GitHub to your PC). It does not upload local edits to GitHub. Commit and push local changes separately before syncing if you need to preserve them.
 
-## Preview and export
+## Backups, updates, and export
 
-Save files in your editor and press **Refresh preview**. Use **Export current project ZIP** if you need to share a snapshot manually.
+Use **Backup manager** to restore a previous sync backup. **Website Test Hub updates** checks and installs updates from this hub repository:
+
+https://github.com/Dnl24x/Desktop-Test-Hub
+
+Use **Export current project ZIP** to create a ZIP of the local project being previewed.
 
 ## Privacy
 
-The server listens only on `127.0.0.1`, so it is accessible from this PC only. Sync downloads the public GitHub archive directly from GitHub. No local project files are uploaded automatically.
+The server listens only on `127.0.0.1`, so it is accessible from this PC only. Project files are not uploaded automatically.
