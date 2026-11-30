@@ -1,18 +1,33 @@
-# Desktop Test Hub
+# Website Test Hub
 
-A tiny local preview server for the Desktop project. It uses only Python's standard library.
+A local preview dashboard and one-way GitHub sync tool for the Desktop project. It uses only Python's standard library.
 
 ## Start it
 
-1. Download this repository using the green **Code → Download ZIP** button.
-2. Extract the ZIP.
-3. Open `start-hub.bat` in Notepad and replace the example project path with your actual Desktop folder path.
-4. Double-click `start-hub.bat`.
-5. Open `http://127.0.0.1:8765/` in Opera GX.
+1. Download this repository and extract it somewhere convenient.
+2. Open `start-hub.bat` in Notepad and set `PROJECT` to the folder that directly contains your Desktop `index.html`.
+3. Double-click `start-hub.bat`.
+4. Open http://127.0.0.1:8765/ in your browser.
 
-The hub previews the real project folder. Save changes in VS Code and refresh the preview.
-Use **Export current project ZIP** to create a ZIP of the exact version you are testing.
+## Sync from GitHub
 
-## Important limitation
+The dashboard previews and syncs the public repository:
 
-This server listens only on `127.0.0.1`, so it is private to your PC. ChatGPT cannot directly connect to your localhost or watch files on your computer. The export/upload step is how you share the exact current project with me. No files are uploaded anywhere automatically.
+- Project: https://github.com/Dnl24x/Desktop
+- Branch: `main`
+
+Choose **Preview GitHub sync** to review changes before applying them. Files being replaced are backed up in the Website Test Hub folder. Only files explicitly tracked by a previous hub sync are eligible for removal when they disappear from the repository; local-only files are left untouched.
+
+Sync is one-way (GitHub to your PC). It does not upload local edits to GitHub. Commit and push local changes separately before syncing if you need to preserve them.
+
+## Backups, updates, and export
+
+Use **Backup manager** to restore a previous sync backup. **Website Test Hub updates** checks and installs updates from this hub repository:
+
+https://github.com/Dnl24x/Desktop-Test-Hub
+
+Use **Export current project ZIP** to create a ZIP of the local project being previewed.
+
+## Privacy
+
+The server listens only on `127.0.0.1`, so it is accessible from this PC only. Project files are not uploaded automatically.
