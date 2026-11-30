@@ -17,9 +17,15 @@ a.primary,button.primary{background:#4779d6;border-color:#6591e5}
 button:disabled{opacity:.55;cursor:wait}
 .frame{border:1px solid #ffffff25;border-radius:16px;overflow:hidden;background:#111827;box-shadow:0 20px 70px #0008}
 .framehead{padding:10px 14px;background:#182236;color:#b9c7df;font-size:13px;display:flex;justify-content:space-between}
-iframe{display:block;width:100%;height:calc(100vh - 260px);min-height:520px;border:0;background:#111}
+iframe{display:block;width:100%;height:calc(100vh - 300px);min-height:520px;border:0;background:#111}
 small{color:#91a0b9}
 #sync-result{min-height:20px;color:#aebbd2;font-size:13px;margin:8px 0 14px}
+.update-panel{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 15px;margin:0 0 16px;border:1px solid #ffffff20;border-radius:12px;background:#ffffff08}
+.update-panel strong{font-size:14px}
+.update-panel small{display:block;margin-top:3px}
+.toggle{display:flex;align-items:center;gap:8px;margin-left:auto;color:#c8d3e8;font-size:13px;cursor:pointer}
+.toggle input{width:17px;height:17px;accent-color:#6d9df5}
+#update-status{flex-basis:100%;font-size:13px;color:#aebbd2}
 </style>
 </head>
 <body>
@@ -31,14 +37,26 @@ small{color:#91a0b9}
 <a href="/api/export">Export current project ZIP</a>
 <button onclick="refreshPreview()">Refresh preview</button>
 </div>
+<section class="update-panel" aria-label="Test Hub updates">
+<div><strong>Test Hub updates</strong><small id="version-label">Checking installed version…</small></div>
+<button id="update-button" onclick="updateHub()">Check &amp; update</button>
+<label class="toggle"><input id="auto-update" type="checkbox"> Auto-update</label>
+<div id="update-status" role="status">Auto-update is off.</div>
+</section>
 <div id="sync-result">Sync source: Dnl24x/CometOS-Desktop · main</div>
 <div class="frame"><div class="framehead"><span>LIVE PROJECT PREVIEW</span><span>127.0.0.1 · local only</span></div>
 <iframe id="preview" src="/index.html"></iframe></div>
-<p><small>Sync downloads the latest files from the public GitHub main branch. Matching local files are backed up in the Test Hub folder before replacement. Files that exist only locally are left untouched.</small></p>
+<p><small>Sync downloads the latest CometOS files from the public GitHub main branch. Matching local files are backed up in the Test Hub folder before replacement. Files that exist only locally are left untouched.</small></p>
 </main>
 <script>
 const result = document.getElementById('sync-result');
 const syncButton = document.getElementById('sync-button');
+const updateButton = document.getElementById('update-button');
+const updateStatus = document.getElementById('update-status');
+const versionLabel = document.getElementById('version-label');
+const autoUpdate = document.getElementById('auto-update');
+const AUTO_KEY = 'cometos.testhub.autoUpdate.v1';
+let updateBusy = false;
 
 function refreshPreview() {
   document.getElementById('preview').src = '/index.html?t=' + Date.now();
@@ -46,7 +64,7 @@ function refreshPreview() {
 
 async function syncFromGitHub() {
   const accepted = confirm(
-    'Sync the latest CometOS files from GitHub?\\n\\n' +
+    'Sync the latest CometOS files from GitHub?\n\n' +
     'Files with matching names in your local CometOS folder will be replaced. ' +
     'Their previous versions will be backed up in the Test Hub folder. ' +
     'Files that exist only locally will be left untouched.'
@@ -71,10 +89,63 @@ async function syncFromGitHub() {
   }
 }
 
+async function checkHubUpdate() {
+  const response = await fetch('/api/hub-update-check', {cache: 'no-store'});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Could not check for updates.');
+  versionLabel.textContent = 'Installed: ' + data.installed + ' · Latest: ' + data.latest;
+  return data;
+}
+
+async function updateHub(automatic = false) {
+  if (updateBusy) return;
+  updateBusy = true;
+  updateButton.disabled = true;
+  updateStatus.textContent = automatic ? 'Auto-update found a new version. Installing…' : 'Checking GitHub for a Test Hub update…';
+  try {
+    const check = await checkHubUpdate();
+    if (!check.available) {
+      updateStatus.textContent = 'Test Hub is already up to date.';
+      return;
+    }
+    const response = await fetch('/api/hub-update', {method: 'POST'});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Update failed.');
+    await checkHubUpdate();
+    updateStatus.textContent = data.message + ' Restart start-hub.bat to apply server changes.';
+  } catch (error) {
+    updateStatus.textContent = 'Update check failed: ' + error.message;
+  } finally {
+    updateBusy = false;
+    updateButton.disabled = false;
+  }
+}
+
+autoUpdate.checked = localStorage.getItem(AUTO_KEY) === 'on';
+autoUpdate.addEventListener('change', () => {
+  localStorage.setItem(AUTO_KEY, autoUpdate.checked ? 'on' : 'off');
+  updateStatus.textContent = autoUpdate.checked
+    ? 'Auto-update is on. This hub will check for updates every 30 minutes.'
+    : 'Auto-update is off. Updates will only be installed when you press the button.';
+  if (autoUpdate.checked) updateHub(true);
+});
+
 fetch('/api/status').then(r=>r.json()).then(s=>{
   document.getElementById('status').textContent='Connected · '+s.project+' · '+s.branch;
 }).catch(()=>{
   document.getElementById('status').textContent='Not connected';
 });
+
+checkHubUpdate().then(data=>{
+  if (data.available) updateStatus.textContent = 'A Test Hub update is available.';
+  else if (!autoUpdate.checked) updateStatus.textContent = 'Test Hub is up to date. Auto-update is off.';
+}).catch(error=>{
+  versionLabel.textContent = 'Version information unavailable';
+  updateStatus.textContent = 'Could not check for updates: ' + error.message;
+});
+
+setInterval(()=>{
+  if (autoUpdate.checked && !updateBusy) updateHub(true);
+}, 30 * 60 * 1000);
 </script>
 </body></html>
