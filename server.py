@@ -284,9 +284,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def preview_sync_from_github(self):
         """Compare GitHub with the local project without changing any files."""
-        commit = expected_commit or self.get_project_latest()
-        if self.get_project_latest() != commit:
-            raise RuntimeError("GitHub changed after the preview. Please preview the sync again.")
+        commit = self.get_project_latest()
         url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
         archive_data = github_download(url, timeout=90, headers={
             "User-Agent": "CometOS-Test-Hub/1.3",
@@ -337,9 +335,10 @@ class Handler(SimpleHTTPRequestHandler):
         }
 
     def sync_from_github(self, expected_commit=None):
-        # Resolve the branch to an immutable commit first. This avoids stale branch-archive
-        # cache responses and makes the version shown in the result verifiable.
-        commit = self.get_project_latest()
+        # Apply only the exact commit the user reviewed in the preview.
+        commit = expected_commit or self.get_project_latest()
+        if self.get_project_latest() != commit:
+            raise RuntimeError("GitHub changed after the preview. Please preview the sync again.")
         url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
         archive_data = github_download(url, timeout=90, headers={
             "User-Agent": "CometOS-Test-Hub/1.3",
