@@ -26,13 +26,20 @@ small{color:#91a0b9}
 .toggle{display:flex;align-items:center;gap:8px;margin-left:auto;color:#c8d3e8;font-size:13px;cursor:pointer}
 .toggle input{width:17px;height:17px;accent-color:#6d9df5}
 #update-status{flex-basis:100%;font-size:13px;color:#aebbd2}
+#sync-preview{display:none;margin:12px 0 18px;padding:16px;border:1px solid #ffffff20;border-radius:14px;background:#ffffff08}
+#sync-preview h2{font-size:16px;margin:0 0 10px}
+.preview-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.preview-group{padding:10px;border-radius:10px;background:#0b1322;border:1px solid #ffffff12;min-width:0}
+.preview-group strong{display:block;margin-bottom:7px;font-size:13px}
+.preview-files{max-height:150px;overflow:auto;margin:0;padding-left:18px;color:#b9c7df;font:12px/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.preview-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
 </style>
 </head>
 <body>
 <header><div><h1>☄ CometOS Test Hub</h1><p>Local preview of your actual project folder</p></div><small id="status">Connecting…</small></header>
 <main>
 <div class="bar">
-<button class="primary" id="sync-button" onclick="syncFromGitHub()">↓ Sync from GitHub</button>
+<button class="primary" id="sync-button" onclick="previewSyncFromGitHub()">↓ Preview GitHub sync</button>
 <a class="primary" href="/index.html" target="_blank">Open preview in new tab</a>
 <a href="/api/export">Export current project ZIP</a>
 <button onclick="refreshPreview()">Refresh preview</button>
@@ -44,6 +51,7 @@ small{color:#91a0b9}
 <div id="update-status" role="status">Auto-update is off.</div>
 </section>
 <div id="sync-result">Sync source: Dnl24x/CometOS-Desktop · main</div>
+<section id="sync-preview" aria-live="polite"></section>
 <div class="frame"><div class="framehead"><span>LIVE PROJECT PREVIEW</span><span>127.0.0.1 · local only</span></div>
 <iframe id="preview" src="/index.html"></iframe></div>
 <p><small>Sync downloads the latest CometOS files from the public GitHub main branch. Matching local files are backed up in the Test Hub folder before replacement. Files that exist only locally are left untouched.</small></p>
@@ -62,30 +70,76 @@ function refreshPreview() {
   document.getElementById('preview').src = '/index.html?t=' + Date.now();
 }
 
-async function syncFromGitHub() {
-  const accepted = confirm(
-    'Sync the latest CometOS files from GitHub?\n\n' +
-    'Files with matching names in your local CometOS folder will be replaced. ' +
-    'Their previous versions will be backed up in the Test Hub folder. ' +
-    'Files that exist only locally will be left untouched.'
-  );
-  if (!accepted) return;
+let pendingSyncCommit = null;
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+}
+
+function renderFileGroup(title, files, emptyText) {
+  const items = files.length
+    ? '<ul class="preview-files">' + files.map(file => '<li>' + escapeHtml(file) + '</li>').join('') + '</ul>'
+    : '<small>' + emptyText + '</small>';
+  return '<div class="preview-group"><strong>' + title + ' · ' + files.length + '</strong>' + items + '</div>';
+}
+
+async function previewSyncFromGitHub() {
   syncButton.disabled = true;
-  syncButton.textContent = 'Syncing…';
-  result.textContent = 'Downloading the latest CometOS files from GitHub…';
-
+  syncButton.textContent = 'Checking changes…';
+  result.textContent = 'Comparing your local CometOS folder with GitHub…';
+  const panel = document.getElementById('sync-preview');
+  panel.style.display = 'none';
   try {
-    const response = await fetch('/api/sync', {method: 'POST'});
+    const response = await fetch('/api/sync-preview', {cache:'no-store'});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Could not preview sync.');
+    pendingSyncCommit = data.commit;
+    const total = data.added.length + data.changed.length + data.removed.length;
+    panel.innerHTML = '<h2>GitHub sync preview</h2><p>Commit <code>' + escapeHtml(data.commit.slice(0,7)) + '</code> · No files have been changed yet. ' + data.unchanged + ' files already match.</p><div class="preview-groups">' +
+      renderFileGroup('Added', data.added, 'No new files') +
+      renderFileGroup('Changed', data.changed, 'No changed files') +
+      renderFileGroup('Removed', data.removed, 'No obsolete synced files') +
+      '</div><div class="preview-actions"><button class="primary" id="apply-sync" ' + (total===0?'disabled':'') + ' onclick="applyGitHubSync()">Apply these changes</button><button onclick="cancelGitHubSync()">Cancel</button></div>';
+    panel.style.display = 'block';
+    result.textContent = 'Preview ready: ' + data.added.length + ' added, ' + data.changed.length + ' changed, ' + data.removed.length + ' removed.';
+  } catch (error) {
+    result.textContent = 'Sync preview failed: ' + error.message;
+  } finally {
+    syncButton.disabled = false;
+    syncButton.textContent = '↓ Preview GitHub sync';
+  }
+}
+
+function cancelGitHubSync() {
+  pendingSyncCommit = null;
+  const panel = document.getElementById('sync-preview');
+  panel.style.display = 'none';
+  panel.innerHTML = '';
+  result.textContent = 'Sync cancelled. Your local files were not changed.';
+}
+
+async function applyGitHubSync() {
+  if (!pendingSyncCommit) return;
+  const commit = pendingSyncCommit;
+  const applyButton = document.getElementById('apply-sync');
+  applyButton.disabled = true;
+  applyButton.textContent = 'Applying…';
+  try {
+    const response = await fetch('/api/sync', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({expected_commit:commit})
+    });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || 'Sync failed.');
+    pendingSyncCommit = null;
+    document.getElementById('sync-preview').style.display = 'none';
     result.textContent = data.message + ' Refreshing preview…';
     refreshPreview();
   } catch (error) {
     result.textContent = 'Sync failed: ' + error.message;
-  } finally {
-    syncButton.disabled = false;
-    syncButton.textContent = '↓ Sync from GitHub';
+    applyButton.disabled = false;
+    applyButton.textContent = 'Apply these changes';
   }
 }
 
