@@ -180,11 +180,19 @@ class Handler(SimpleHTTPRequestHandler):
 
         try:
             if path == "/api/sync":
-                count = self.sync_from_github()
+                result = self.sync_from_github()
                 self.send_json(200, {
                     "ok": True,
-                    "updated": count,
-                    "message": f"Synced {count} files from {GITHUB_REPO} ({GITHUB_BRANCH})."
+                    "updated": result["updated"],
+                    "removed": result["removed"],
+                    "unchanged": result["unchanged"],
+                    "commit": result["commit"][:7],
+                    "message": (
+                        f"Synced {result['updated']} changed files from {GITHUB_REPO} "
+                        f"({GITHUB_BRANCH} · {result['commit'][:7]}). "
+                        f"Removed {result['removed']} obsolete synced files; "
+                        f"{result['unchanged']} files were already current."
+                    )
                 })
             else:
                 latest = self.get_hub_latest()
@@ -253,11 +261,35 @@ class Handler(SimpleHTTPRequestHandler):
         (self.hub_dir / ".hub-version").write_text(latest, encoding="utf-8")
         return installed
 
+    def get_project_latest(self):
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
+        payload = json.loads(github_download(url, timeout=20, headers={
+            "User-Agent": "CometOS-Test-Hub/1.3",
+            "Accept": "application/vnd.github+json"
+        }).decode("utf-8"))
+        return payload["sha"]
+
     def sync_from_github(self):
-        url = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip"
-        archive_data = github_download(url, timeout=90, headers={"User-Agent": "CometOS-Test-Hub/1.2"})
+        # Resolve the branch to an immutable commit first. This avoids stale branch-archive
+        # cache responses and makes the version shown in the result verifiable.
+        commit = self.get_project_latest()
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
+        archive_data = github_download(url, timeout=90, headers={
+            "User-Agent": "CometOS-Test-Hub/1.3",
+            "Accept": "application/vnd.github+json"
+        })
+
+        manifest_path = self.hub_dir / ".sync-manifest.json"
+        try:
+            previous = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+        except (OSError, json.JSONDecodeError):
+            previous = {}
+        previous_files = set(previous.get("files", []))
 
         updated = 0
+        unchanged = 0
+        removed = 0
+        new_files = set()
         backup_root = self.hub_dir / ".sync-backups" / time.strftime("%Y%m%d-%H%M%S")
 
         with tempfile.TemporaryDirectory(prefix="cometos-sync-") as temporary:
@@ -272,33 +304,72 @@ class Handler(SimpleHTTPRequestHandler):
                     if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
                         continue
 
-                    relative = Path(*member.parts[1:])
+                    relative_posix = PurePosixPath(*member.parts[1:])
+                    relative = Path(*relative_posix.parts)
                     destination = (extracted / relative).resolve()
                     if os.path.commonpath((str(extracted), str(destination))) != str(extracted):
                         continue
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(info) as source, destination.open("wb") as target:
                         shutil.copyfileobj(source, target)
+                    new_files.add(relative_posix.as_posix())
 
             if not (extracted / "index.html").is_file():
-                raise RuntimeError("GitHub archive did not contain index.html at its root. Check the repository's main branch.")
+                raise RuntimeError("GitHub archive did not contain index.html at its root. No local files were changed.")
 
+            # Install only changed files, preserving a backup of every overwritten file.
             for source in extracted.rglob("*"):
                 if not source.is_file():
                     continue
                 relative = source.relative_to(extracted)
+                relative_name = relative.as_posix()
                 target = self.root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
+
+                if target.is_file() and target.read_bytes() == source.read_bytes():
+                    unchanged += 1
+                    continue
 
                 if target.exists():
                     backup = backup_root / relative
                     backup.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(target, backup)
+                    if target.is_file():
+                        shutil.copy2(target, backup)
+                    else:
+                        raise RuntimeError(f"Cannot replace a directory with a repository file: {relative_name}")
 
                 shutil.copy2(source, target)
                 updated += 1
 
-        return updated
+            # Remove only files that the previous Test Hub sync explicitly managed.
+            # Untracked/local-only files in the user's project folder are never deleted.
+            for old_name in sorted(previous_files - new_files):
+                old_relative = PurePosixPath(old_name)
+                if old_relative.is_absolute() or ".." in old_relative.parts or any(part in EXCLUDED for part in old_relative.parts):
+                    continue
+                target = (self.root / Path(*old_relative.parts)).resolve()
+                if os.path.commonpath((str(self.root), str(target))) != str(self.root):
+                    continue
+                if target.is_file():
+                    backup = backup_root / Path(*old_relative.parts)
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target, backup)
+                    target.unlink()
+                    removed += 1
+
+        manifest_path.write_text(json.dumps({
+            "repository": GITHUB_REPO,
+            "branch": GITHUB_BRANCH,
+            "commit": commit,
+            "files": sorted(new_files)
+        }, indent=2), encoding="utf-8")
+
+        return {
+            "updated": updated,
+            "removed": removed,
+            "unchanged": unchanged,
+            "commit": commit
+        }
 
 
 def main():
