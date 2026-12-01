@@ -104,6 +104,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 let pendingSyncCommit = null;
+let syncPreviewBusy = false;
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -116,28 +117,60 @@ function renderFileGroup(title, files, emptyText) {
   return '<div class="preview-group"><strong>' + title + ' · ' + files.length + '</strong>' + items + '</div>';
 }
 
+async function requestSyncPreview() {
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const response = await fetch('/api/sync-preview', {cache:'no-store'});
+      const data = await response.json();
+      if (response.ok && data.ok) return data;
+      const error = new Error(data.error || 'Could not preview sync.');
+      error.retryable = response.status >= 500;
+      throw error;
+    } catch (error) {
+      lastError = error;
+      const retryable = error.retryable || error instanceof TypeError;
+      if (attempt === 2 || !retryable) throw error;
+      result.textContent = 'Temporary connection issue. Retrying automatically…';
+      await new Promise(resolve => setTimeout(resolve, 800));
+    }
+  }
+  throw lastError || new Error('Could not preview sync.');
+}
+
+async function copyPreviewCommit() {
+  if (!pendingSyncCommit) return;
+  try {
+    await navigator.clipboard.writeText(pendingSyncCommit);
+    result.textContent = 'Full commit ID copied to clipboard.';
+  } catch (error) {
+    result.textContent = 'Clipboard access was blocked by the browser.';
+  }
+}
+
 async function previewSyncFromGitHub() {
+  if (syncPreviewBusy) return;
+  syncPreviewBusy = true;
   syncButton.disabled = true;
   syncButton.textContent = 'Checking changes…';
-  result.textContent = 'Comparing your local Desktop folder with GitHub…';
+  result.textContent = 'Comparing your local Desktop folder with GitHub… This may take a moment.';
   const panel = document.getElementById('sync-preview');
   panel.style.display = 'none';
   try {
-    const response = await fetch('/api/sync-preview', {cache:'no-store'});
-    const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.error || 'Could not preview sync.');
+    const data = await requestSyncPreview();
     pendingSyncCommit = data.commit;
     const total = data.added.length + data.changed.length + data.removed.length;
     panel.innerHTML = '<h2>GitHub sync preview</h2><p>Commit <code>' + escapeHtml(data.commit.slice(0,7)) + '</code> · No files have been changed yet. ' + data.unchanged + ' files already match.</p><div class="preview-groups">' +
       renderFileGroup('Added', data.added, 'No new files') +
       renderFileGroup('Changed', data.changed, 'No changed files') +
       renderFileGroup('Removed', data.removed, 'No obsolete synced files') +
-      '</div><div class="preview-actions"><button class="primary" id="apply-sync" ' + (total===0?'disabled':'') + ' onclick="applyGitHubSync()">Apply these changes</button><button onclick="cancelGitHubSync()">Cancel</button></div>';
+      '</div><div class="preview-actions"><button class="primary" id="apply-sync" ' + (total===0?'disabled':'') + ' onclick="applyGitHubSync()">Apply these changes</button><button onclick="copyPreviewCommit()">Copy full commit ID</button><button onclick="cancelGitHubSync()">Cancel</button></div>';
     panel.style.display = 'block';
     result.textContent = 'Preview ready: ' + data.added.length + ' added, ' + data.changed.length + ' changed, ' + data.removed.length + ' removed.';
   } catch (error) {
-    result.textContent = 'Sync preview failed: ' + error.message;
+    result.textContent = 'Sync preview failed: ' + error.message + ' You can try again when the connection is available.';
   } finally {
+    syncPreviewBusy = false;
     syncButton.disabled = false;
     syncButton.textContent = '↓ Preview GitHub sync';
   }
