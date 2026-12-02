@@ -29,31 +29,8 @@ iframe{display:block;width:100%;height:clamp(560px,calc(100vh - 220px),900px);bo
 .preview-stage.desktop-mode{padding:0;display:block;background:#111827;overflow:hidden}
 .preview-stage.desktop-mode .device-shell{width:100%;height:clamp(560px,calc(100vh - 220px),900px);border:0;border-radius:0;box-shadow:none;transform:none}
 .preview-stage.desktop-mode .device-shell iframe{height:100%}
-.frame:fullscreen .preview-stage{height:auto;min-height:0;flex:1;display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
-.frame:fullscreen .preview-stage .device-shell{flex:0 0 auto}
-.frame:fullscreen .preview-stage.desktop-mode{display:block;padding:0}
-.frame:fullscreen .preview-stage.desktop-mode .device-shell{height:100%}
-
-/* Keep the simulated phone's page at its full viewport size in fullscreen.
-   The generic fullscreen iframe rule must not collapse this nested iframe. */
-.frame:fullscreen .preview-stage:not(.desktop-mode) .device-shell {
-  width: calc(var(--device-width) + 16px) !important;
-  height: calc(var(--device-height) + 16px) !important;
-  flex: 0 0 auto !important;
-}
-.frame:fullscreen .preview-stage:not(.desktop-mode) .device-shell > iframe {
-  display: block !important;
-  width: var(--device-width) !important;
-  height: var(--device-height) !important;
-  min-height: 0 !important;
-  max-height: none !important;
-  flex: none !important;
-}
 
 @media(max-width:600px){.device-info{flex-basis:100%;margin-left:0}.preview-stage{min-height:500px;height:70vh;padding:12px}.device-toolbar{gap:6px}.device-toolbar button{padding:7px 9px}}
-.frame:fullscreen{width:100%;height:100%;border:0;border-radius:0;background:#080d16;display:flex;flex-direction:column}
-.frame:fullscreen .framehead{flex:0 0 auto}
-.frame:fullscreen iframe{height:auto;min-height:0;flex:1;width:100%}
 .fullscreen-button{padding:6px 10px;font-size:12px;border-radius:8px;background:#263650}
 @media(max-height:800px){iframe{height:clamp(520px,calc(100vh - 185px),760px)}}
 small{color:#91a0b9}
@@ -78,6 +55,65 @@ small{color:#91a0b9}
 .preview-group strong{display:block;margin-bottom:7px;font-size:13px}
 .preview-files{max-height:150px;overflow:auto;margin:0;padding-left:18px;color:#b9c7df;font:12px/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 .preview-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+
+/* Fullscreen preview sizing: keep the phone iframe filling its fixed device
+   viewport. Do not apply the generic desktop iframe flex sizing to it. */
+.frame:fullscreen {
+  width:100%;
+  height:100%;
+  border:0;
+  border-radius:0;
+  background:#080d16;
+  display:flex;
+  flex-direction:column;
+}
+.frame:fullscreen .framehead { flex:0 0 auto; }
+.frame:fullscreen .preview-stage {
+  width:100%;
+  height:auto;
+  min-width:0;
+  min-height:0;
+  flex:1 1 0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:24px;
+  overflow:auto;
+}
+.frame:fullscreen .preview-stage:not(.desktop-mode) .device-shell {
+  width:calc(var(--device-width) + 16px);
+  height:calc(var(--device-height) + 16px);
+  flex:0 0 auto;
+  transform-origin:center center;
+}
+.frame:fullscreen .preview-stage:not(.desktop-mode) .device-shell > iframe {
+  display:block;
+  width:100%;
+  height:100%;
+  min-height:0;
+  max-height:none;
+  flex:none;
+}
+.frame:fullscreen .preview-stage.desktop-mode {
+  display:block;
+  padding:0;
+  overflow:hidden;
+}
+.frame:fullscreen .preview-stage.desktop-mode .device-shell {
+  width:100%;
+  height:100%;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  transform:none;
+}
+.frame:fullscreen .preview-stage.desktop-mode .device-shell > iframe {
+  width:100%;
+  height:100%;
+  min-height:0;
+  flex:none;
+}
+
 </style>
 </head>
 <body>
@@ -195,6 +231,12 @@ function rotatePreviewDevice() {
 
 window.addEventListener('resize', fitDevicePreview);
 
+// Fullscreen changes resize the stage independently of the normal page layout.
+const previewStageObserver = new ResizeObserver(() => {
+  if (activePreviewDevice !== 'desktop') fitDevicePreview();
+});
+previewStageObserver.observe(document.getElementById('preview-stage'));
+
 async function togglePreviewFullscreen() {
   const frame = document.getElementById('preview-frame');
   try {
@@ -212,10 +254,10 @@ document.addEventListener('fullscreenchange', () => {
   const button = document.getElementById('fullscreen-button');
   button.textContent = document.fullscreenElement ? '⤢ Exit fullscreen' : '⛶ Fullscreen';
 
-  // Recalculate the device scale after the fullscreen layout has settled.
-  requestAnimationFrame(() => {
+  // Wait for fullscreen layout and stage dimensions to settle before scaling.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
     if (activePreviewDevice !== 'desktop') fitDevicePreview();
-  });
+  }));
 });
 
 let pendingSyncCommit = null;
