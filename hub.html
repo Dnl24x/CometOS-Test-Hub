@@ -33,6 +33,23 @@ iframe{display:block;width:100%;height:clamp(560px,calc(100vh - 220px),900px);bo
 .frame:fullscreen .preview-stage .device-shell{flex:0 0 auto}
 .frame:fullscreen .preview-stage.desktop-mode{display:block;padding:0}
 .frame:fullscreen .preview-stage.desktop-mode .device-shell{height:100%}
+
+/* Keep the simulated phone's page at its full viewport size in fullscreen.
+   The generic fullscreen iframe rule must not collapse this nested iframe. */
+.frame:fullscreen .preview-stage:not(.desktop-mode) .device-shell {
+  width: calc(var(--device-width) + 16px) !important;
+  height: calc(var(--device-height) + 16px) !important;
+  flex: 0 0 auto !important;
+}
+.frame:fullscreen .preview-stage:not(.desktop-mode) .device-shell > iframe {
+  display: block !important;
+  width: var(--device-width) !important;
+  height: var(--device-height) !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  flex: none !important;
+}
+
 @media(max-width:600px){.device-info{flex-basis:100%;margin-left:0}.preview-stage{min-height:500px;height:70vh;padding:12px}.device-toolbar{gap:6px}.device-toolbar button{padding:7px 9px}}
 .frame:fullscreen{width:100%;height:100%;border:0;border-radius:0;background:#080d16;display:flex;flex-direction:column}
 .frame:fullscreen .framehead{flex:0 0 auto}
