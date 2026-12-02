@@ -29,7 +29,9 @@ iframe{display:block;width:100%;height:clamp(560px,calc(100vh - 220px),900px);bo
 .preview-stage.desktop-mode{padding:0;display:block;background:#111827;overflow:hidden}
 .preview-stage.desktop-mode .device-shell{width:100%;height:clamp(560px,calc(100vh - 220px),900px);border:0;border-radius:0;box-shadow:none;transform:none}
 .preview-stage.desktop-mode .device-shell iframe{height:100%}
-.frame:fullscreen .preview-stage{height:auto;min-height:0;flex:1}
+.frame:fullscreen .preview-stage{height:auto;min-height:0;flex:1;display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
+.frame:fullscreen .preview-stage .device-shell{flex:0 0 auto}
+.frame:fullscreen .preview-stage.desktop-mode{display:block;padding:0}
 .frame:fullscreen .preview-stage.desktop-mode .device-shell{height:100%}
 @media(max-width:600px){.device-info{flex-basis:100%;margin-left:0}.preview-stage{min-height:500px;height:70vh;padding:12px}.device-toolbar{gap:6px}.device-toolbar button{padding:7px 9px}}
 .frame:fullscreen{width:100%;height:100%;border:0;border-radius:0;background:#080d16;display:flex;flex-direction:column}
@@ -192,6 +194,11 @@ async function togglePreviewFullscreen() {
 document.addEventListener('fullscreenchange', () => {
   const button = document.getElementById('fullscreen-button');
   button.textContent = document.fullscreenElement ? '⤢ Exit fullscreen' : '⛶ Fullscreen';
+
+  // Recalculate the device scale after the fullscreen layout has settled.
+  requestAnimationFrame(() => {
+    if (activePreviewDevice !== 'desktop') fitDevicePreview();
+  });
 });
 
 let pendingSyncCommit = null;
