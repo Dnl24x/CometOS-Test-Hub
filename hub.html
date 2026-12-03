@@ -35,6 +35,9 @@ iframe{display:block;width:100%;height:clamp(560px,calc(100vh - 220px),900px);bo
 @media(max-height:800px){iframe{height:clamp(520px,calc(100vh - 185px),760px)}}
 small{color:#91a0b9}
 #sync-result{min-height:20px;color:#aebbd2;font-size:13px;margin:8px 0 14px}
+.branch-picker{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid #ffffff25;border-radius:10px;background:#ffffff08;color:#c8d3e8;font-size:13px}
+.branch-picker select{min-width:170px;max-width:min(48vw,280px);padding:7px 9px;border:1px solid #ffffff25;border-radius:8px;background:#172238;color:#fff;font:inherit}
+@media(max-width:600px){.branch-picker{width:100%;justify-content:space-between}.branch-picker select{flex:1;min-width:0}}
 .update-panel{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 15px;margin:0 0 16px;border:1px solid #ffffff20;border-radius:12px;background:#ffffff08}
 .update-panel strong{font-size:14px}
 .update-panel small{display:block;margin-top:3px}
@@ -120,6 +123,7 @@ small{color:#91a0b9}
 <header><div><h1>Website Test Hub</h1><p>Local preview of your actual project folder</p></div><small id="status">Connecting…</small></header>
 <main>
 <div class="bar">
+<label class="branch-picker">Source branch <select id="source-branch" aria-label="GitHub source branch"><option value="main">main</option></select></label>
 <button class="primary" id="sync-button" onclick="previewSyncFromGitHub()">↓ Preview GitHub sync</button>
 <a class="primary" href="/index.html" target="_blank">Open preview in new tab</a>
 <a href="/api/export">Export current project ZIP</a>
@@ -230,6 +234,7 @@ function rotatePreviewDevice() {
 }
 
 window.addEventListener('resize', fitDevicePreview);
+loadSourceBranches();
 
 // Fullscreen changes resize the stage independently of the normal page layout.
 const previewStageObserver = new ResizeObserver(() => {
@@ -261,7 +266,29 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 let pendingSyncCommit = null;
+let pendingSyncBranch = "main";
 let syncPreviewBusy = false;
+
+async function loadSourceBranches() {
+  const select = document.getElementById("source-branch");
+  const previous = select.value || "main";
+  select.disabled = true;
+  try {
+    const response = await fetch("/api/branches", {cache:"no-store"});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "Could not load branches.");
+    select.innerHTML = data.branches.map(branch => "<option value=\"" + escapeHtml(branch) + "\">" + escapeHtml(branch) + "</option>").join("");
+    select.value = data.branches.includes(previous) ? previous : (data.branches.includes("main") ? "main" : data.branches[0]);
+    result.textContent = "Sync source: Dnl24x/Desktop · " + select.value;
+  } catch (error) {
+    select.innerHTML = "<option value=\"main\">main</option>";
+    select.value = "main";
+    result.textContent = "Could not load branch list; using main. " + error.message;
+  } finally {
+    select.disabled = false;
+  }
+}
+
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -278,7 +305,8 @@ async function requestSyncPreview() {
   let lastError;
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const response = await fetch('/api/sync-preview', {cache:'no-store'});
+      const branch = document.getElementById('source-branch').value || 'main';
+      const response = await fetch('/api/sync-preview?branch=' + encodeURIComponent(branch), {cache:'no-store'});
       const data = await response.json();
       if (response.ok && data.ok) return data;
       const error = new Error(data.error || 'Could not preview sync.');
@@ -316,6 +344,7 @@ async function previewSyncFromGitHub() {
   try {
     const data = await requestSyncPreview();
     pendingSyncCommit = data.commit;
+    pendingSyncBranch = data.source_branch || document.getElementById('source-branch').value || 'main';
     const total = data.added.length + data.changed.length + data.removed.length;
     const applyAllowed = data.apply_allowed === true;
     const targetNotice = applyAllowed
@@ -355,7 +384,7 @@ async function applyGitHubSync() {
     const response = await fetch('/api/sync', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({expected_commit:commit})
+      body:JSON.stringify({expected_commit:commit, source_branch:pendingSyncBranch})
     });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || 'Sync failed.');

@@ -2,7 +2,7 @@
 """Local-only Website Test Hub with one-way sync from the public Desktop repository."""
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 import argparse, io, json, os, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 
 
@@ -141,9 +141,8 @@ class Handler(SimpleHTTPRequestHandler):
         reason = ""
         if normalized_remote != expected_remote:
             reason = f"The selected folder must be the Desktop repository ({GITHUB_REPO})."
-        elif branch != GITHUB_BRANCH:
-            shown_branch = branch or "not a named branch"
-            reason = f"The local branch is {shown_branch}; the GitHub source branch is {GITHUB_BRANCH}."
+        elif not branch:
+            reason = "The selected folder is not on a named local Git branch. Open the actual Desktop Git checkout to enable Apply."
         return {
             "local_branch": branch,
             "local_repository": normalized_remote,
@@ -180,9 +179,18 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(502, {"error": str(error)})
             return
 
+        if path == "/api/branches":
+            try:
+                self.send_json(200, {"ok": True, "repository": GITHUB_REPO, "branches": self.list_source_branches()})
+            except Exception as error:
+                self.send_json(502, {"ok": False, "error": str(error)})
+            return
+
         if path == "/api/sync-preview":
             try:
-                preview = self.preview_sync_from_github()
+                query = parse_qs(urlparse(self.path).query)
+                source_branch = self.validate_source_branch(query.get("branch", [GITHUB_BRANCH])[0])
+                preview = self.preview_sync_from_github(source_branch)
                 self.send_json(200, {"ok": True, **preview})
             except Exception as error:
                 self.send_json(502, {"ok": False, "error": str(error)})
@@ -254,9 +262,10 @@ class Handler(SimpleHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
                 expected_commit = payload.get("expected_commit")
+                source_branch = self.validate_source_branch(payload.get("source_branch", GITHUB_BRANCH))
                 if not expected_commit:
                     raise RuntimeError("Run a sync preview before applying changes.")
-                result = self.sync_from_github(expected_commit)
+                result = self.sync_from_github(expected_commit, source_branch)
                 self.send_json(200, {
                     "ok": True,
                     "updated": result["updated"],
@@ -265,7 +274,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "commit": result["commit"][:7],
                     "message": (
                         f"Synced {result['updated']} changed files from {GITHUB_REPO} "
-                        f"({GITHUB_BRANCH} · {result['commit'][:7]}). "
+                        f"({result['branch']} · {result['commit'][:7]}). "
                         f"Removed {result['removed']} obsolete synced files; "
                         f"{result['unchanged']} files were already current."
                     )
@@ -400,17 +409,41 @@ class Handler(SimpleHTTPRequestHandler):
             "message": f"Restored {restored} file{'s' if restored != 1 else ''}. Current matching files were saved in a new restore safety backup."
         }
 
-    def get_project_latest(self):
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{GITHUB_BRANCH}"
+    def validate_source_branch(self, branch):
+        if not isinstance(branch, str) or not branch or len(branch) > 240:
+            raise RuntimeError("Choose a valid GitHub source branch.")
+        if branch.startswith("/") or branch.endswith("/") or branch.endswith(".") or "//" in branch or ".." in branch or "@{" in branch:
+            raise RuntimeError("That branch name is not valid.")
+        if any(ord(char) < 33 or char in ("~", "^", ":", "?", "*", "[", "\\") for char in branch):
+            raise RuntimeError("That branch name contains unsupported characters.")
+        if any(part.startswith(".") or part.endswith(".lock") for part in branch.split("/")):
+            raise RuntimeError("That branch name is not valid.")
+        return branch
+
+    def list_source_branches(self):
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/branches?per_page=100"
+        payload = json.loads(github_download(url, timeout=20, headers={
+            "User-Agent": "Website-Test-Hub/1.5",
+            "Accept": "application/vnd.github+json"
+        }).decode("utf-8"))
+        branches = sorted({item["name"] for item in payload if isinstance(item, dict) and isinstance(item.get("name"), str)})
+        if not branches:
+            raise RuntimeError("GitHub did not return any branches for this repository.")
+        return branches
+
+    def get_project_latest(self, branch=GITHUB_BRANCH):
+        branch = self.validate_source_branch(branch)
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{urllib.parse.quote(branch, safe='')}"
         payload = json.loads(github_download(url, timeout=20, headers={
             "User-Agent": "Website-Test-Hub/1.4",
             "Accept": "application/vnd.github+json"
         }).decode("utf-8"))
         return payload["sha"]
 
-    def preview_sync_from_github(self):
-        """Compare GitHub with the local project without changing any files."""
-        commit = self.get_project_latest()
+    def preview_sync_from_github(self, source_branch=GITHUB_BRANCH):
+        """Compare a selected GitHub branch with the local project without changing files."""
+        source_branch = self.validate_source_branch(source_branch)
+        commit = self.get_project_latest(source_branch)
         url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
         archive_data = github_download(url, timeout=90, headers={
             "User-Agent": "Website-Test-Hub/1.4",
@@ -455,7 +488,7 @@ class Handler(SimpleHTTPRequestHandler):
         target_status = self.local_sync_target_status()
         return {
             "commit": commit,
-            "source_branch": GITHUB_BRANCH,
+            "source_branch": source_branch,
             **target_status,
             "added": sorted(added),
             "changed": sorted(changed),
@@ -463,13 +496,14 @@ class Handler(SimpleHTTPRequestHandler):
             "unchanged": len(unchanged)
         }
 
-    def sync_from_github(self, expected_commit=None):
+    def sync_from_github(self, expected_commit=None, source_branch=GITHUB_BRANCH):
         target_status = self.local_sync_target_status()
         if not target_status["apply_allowed"]:
             raise RuntimeError("Cannot apply public GitHub sync: " + target_status["apply_reason"] + " Choose the correct Desktop main checkout.")
-        # Apply only the exact commit the user reviewed in the preview.
-        commit = expected_commit or self.get_project_latest()
-        if self.get_project_latest() != commit:
+        # Apply only the exact commit and source branch reviewed in the preview.
+        source_branch = self.validate_source_branch(source_branch)
+        commit = expected_commit or self.get_project_latest(source_branch)
+        if self.get_project_latest(source_branch) != commit:
             raise RuntimeError("GitHub changed after the preview. Please preview the sync again.")
         url = f"https://api.github.com/repos/{GITHUB_REPO}/zipball/{commit}"
         archive_data = github_download(url, timeout=90, headers={
@@ -557,7 +591,7 @@ class Handler(SimpleHTTPRequestHandler):
 
         manifest_path.write_text(json.dumps({
             "repository": GITHUB_REPO,
-            "branch": GITHUB_BRANCH,
+            "branch": source_branch,
             "commit": commit,
             "files": sorted(new_files)
         }, indent=2), encoding="utf-8")
@@ -566,7 +600,8 @@ class Handler(SimpleHTTPRequestHandler):
             "updated": updated,
             "removed": removed,
             "unchanged": unchanged,
-            "commit": commit
+            "commit": commit,
+            "branch": source_branch
         }
 
 
