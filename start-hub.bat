@@ -2,7 +2,15 @@
 setlocal
 REM Prefer a Desktop checkout beside this hub; ask for the right folder otherwise.
 for %%I in ("%~dp0..\Desktop") do set "PROJECT=%%~fI"
-if exist "%PROJECT%\index.html" goto launch
+if not exist "%PROJECT%\index.html" goto choose_project
+set "PROJECT_BRANCH="
+for /f "delims=" %%B in ('git -C "%PROJECT%" branch --show-current 2^>nul') do set "PROJECT_BRANCH=%%B"
+if /i "%PROJECT_BRANCH%"=="main" goto launch
+echo The neighboring Desktop folder is not confirmed to be on the public main branch.
+echo The Hub sync source is GitHub main. Choose the intended local project folder.
+goto choose_project
+
+:choose_project
 set "PROJECT="
 echo Paste the folder that contains the Wippix Desktop index.html file.
 set /p "PROJECT=Desktop project folder (without surrounding quotes): "
