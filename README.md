@@ -5,8 +5,8 @@ A local preview dashboard and one-way GitHub sync tool for the Desktop project. 
 ## Start it
 
 1. Download this repository and extract it somewhere convenient.
-2. Open `start-hub.bat` in Notepad and set `PROJECT` to the folder that directly contains your Desktop `index.html`.
-3. Double-click `start-hub.bat`.
+2. Put the Desktop repository in a folder named `Desktop` next to the Hub, or have its folder path ready.
+3. Double-click `start-hub.bat`. The Hub uses the neighboring `Desktop` folder when it contains `index.html`; otherwise it asks you to choose the Wippix Desktop folder.
 4. Open http://127.0.0.1:8765/ in your browser.
 
 ## Sync from GitHub
