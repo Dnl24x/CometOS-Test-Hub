@@ -2,7 +2,7 @@
 """Local-only Website Test Hub with one-way sync from the public Desktop repository."""
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 import argparse, io, json, os, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 
 
@@ -433,7 +433,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def get_project_latest(self, branch=GITHUB_BRANCH):
         branch = self.validate_source_branch(branch)
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{urllib.parse.quote(branch, safe='')}"
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/commits/{quote(branch, safe='')}"
         payload = json.loads(github_download(url, timeout=20, headers={
             "User-Agent": "Website-Test-Hub/1.4",
             "Accept": "application/vnd.github+json"

@@ -150,7 +150,7 @@ small{color:#91a0b9}
 </section>
 <div class="frame" id="preview-frame"><div class="framehead"><span>LIVE PROJECT PREVIEW</span><span>127.0.0.1 · local only <button class="fullscreen-button" id="fullscreen-button" onclick="togglePreviewFullscreen()">⛶ Fullscreen</button></span></div>
 <div class="preview-stage desktop-mode" id="preview-stage"><div class="device-shell" id="device-shell"><iframe id="preview" src="/index.html"></iframe></div></div></div>
-<p><small>Sync downloads Desktop files from public GitHub main. Only the root of a Desktop checkout with origin Dnl24x/Desktop on local main can apply changes; other folders can preview read-only. Replaced files are backed up, and local-only files are left untouched.</small></p>
+<p><small>Sync downloads files from the selected GitHub source branch into your local preview folder. Apply requires the actual Desktop Git checkout; it does not switch or push your local Git branch. Replaced files are backed up, and local-only files are left untouched.</small></p>
 </main>
 <script>
 const result = document.getElementById('sync-result');
