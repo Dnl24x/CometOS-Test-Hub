@@ -128,26 +128,19 @@ class Handler(SimpleHTTPRequestHandler):
             return "", ""
 
     def local_sync_target_status(self):
-        branch, remote = self.local_project_git_info()
-        normalized_remote = remote.strip().lower().rstrip("/")
-        for prefix in ("https://", "http://", "ssh://git@"):
-            if normalized_remote.startswith(prefix):
-                normalized_remote = normalized_remote[len(prefix):]
-                break
-        normalized_remote = normalized_remote.replace("git@github.com:", "github.com/", 1)
-        if normalized_remote.endswith(".git"):
-            normalized_remote = normalized_remote[:-4]
-        expected_remote = f"github.com/{GITHUB_REPO}".lower()
-        reason = ""
-        if normalized_remote != expected_remote:
-            reason = f"The selected folder must be the Desktop repository ({GITHUB_REPO})."
-        elif not branch:
-            reason = "The selected folder is not on a named local Git branch. Open the actual Desktop Git checkout to enable Apply."
+        """The Hub is explicitly configured to sync only Dnl24x/Desktop.
+
+        The selected folder is the local Desktop working copy/preview target.
+        Do not second-guess its Git remote or current branch: cloned folders,
+        worktrees, detached checkouts, and renamed folders are all valid targets.
+        The GitHub source remains fixed by GITHUB_REPO above.
+        """
+        has_desktop = (self.root / "index.html").is_file()
         return {
-            "local_branch": branch,
-            "local_repository": normalized_remote,
-            "apply_allowed": not reason,
-            "apply_reason": reason
+            "local_branch": "local Desktop folder",
+            "local_repository": GITHUB_REPO,
+            "apply_allowed": has_desktop,
+            "apply_reason": "" if has_desktop else "The selected folder does not contain the Desktop index.html."
         }
 
     def do_GET(self):
