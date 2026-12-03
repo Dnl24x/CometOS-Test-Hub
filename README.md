@@ -18,6 +18,8 @@ The dashboard previews and syncs the public repository:
 
 Choose **Preview GitHub sync** to review changes before applying them. Files being replaced are backed up in the Website Test Hub folder. Only files explicitly tracked by a previous hub sync are eligible for removal when they disappear from the repository; local-only files are left untouched.
 
+The Hub reports both the GitHub source branch and the local target branch. Apply is available only when the selected folder is the root of the `Dnl24x/Desktop` Git checkout on `main`; the server enforces the repository and branch even if the folder was chosen manually. A review branch can still be previewed read-only, but cannot be overwritten by a sync from public `main`.
+
 Sync is one-way (GitHub to your PC). It does not upload local edits to GitHub. Commit and push local changes separately before syncing if you need to preserve them.
 
 ## Backups, updates, and export

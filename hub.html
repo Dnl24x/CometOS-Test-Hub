@@ -146,7 +146,7 @@ small{color:#91a0b9}
 </section>
 <div class="frame" id="preview-frame"><div class="framehead"><span>LIVE PROJECT PREVIEW</span><span>127.0.0.1 · local only <button class="fullscreen-button" id="fullscreen-button" onclick="togglePreviewFullscreen()">⛶ Fullscreen</button></span></div>
 <div class="preview-stage desktop-mode" id="preview-stage"><div class="device-shell" id="device-shell"><iframe id="preview" src="/index.html"></iframe></div></div></div>
-<p><small>Sync downloads the latest Desktop files from the public GitHub main branch. Matching local files are backed up in the Website Test Hub folder before replacement. Files that exist only locally are left untouched.</small></p>
+<p><small>Sync downloads Desktop files from public GitHub main. Only the root of a Desktop checkout with origin Dnl24x/Desktop on local main can apply changes; other folders can preview read-only. Replaced files are backed up, and local-only files are left untouched.</small></p>
 </main>
 <script>
 const result = document.getElementById('sync-result');
@@ -317,13 +317,17 @@ async function previewSyncFromGitHub() {
     const data = await requestSyncPreview();
     pendingSyncCommit = data.commit;
     const total = data.added.length + data.changed.length + data.removed.length;
-    panel.innerHTML = '<h2>GitHub sync preview</h2><p>Commit <code>' + escapeHtml(data.commit.slice(0,7)) + '</code> · No files have been changed yet. ' + data.unchanged + ' files already match.</p><div class="preview-groups">' +
+    const applyAllowed = data.apply_allowed === true;
+    const targetNotice = applyAllowed
+      ? ' Local target branch: ' + escapeHtml(data.local_branch) + '.'
+      : ' Apply is blocked: ' + escapeHtml(data.apply_reason || 'the selected local target is not the Desktop main checkout.');
+    panel.innerHTML = '<h2>GitHub sync preview</h2><p>Source: ' + escapeHtml(data.source_branch || 'main') + ' · Target: ' + escapeHtml(data.local_branch || 'not a named branch checkout') + '. Commit <code>' + escapeHtml(data.commit.slice(0,7)) + '</code> · No files have been changed yet. ' + data.unchanged + ' files already match.</p><div class="preview-groups">' +
       renderFileGroup('Added', data.added, 'No new files') +
       renderFileGroup('Changed', data.changed, 'No changed files') +
       renderFileGroup('Removed', data.removed, 'No obsolete synced files') +
-      '</div><div class="preview-actions"><button class="primary" id="apply-sync" ' + (total===0?'disabled':'') + ' onclick="applyGitHubSync()">Apply these changes</button><button onclick="copyPreviewCommit()">Copy full commit ID</button><button onclick="cancelGitHubSync()">Cancel</button></div>';
+      '</div><p>' + targetNotice + '</p><div class="preview-actions"><button class="primary" id="apply-sync" ' + (total===0 || !applyAllowed?'disabled':'') + ' onclick="applyGitHubSync()">' + (applyAllowed?'Apply these changes':'Apply unavailable') + '</button><button onclick="copyPreviewCommit()">Copy full commit ID</button><button onclick="cancelGitHubSync()">Cancel</button></div>';
     panel.style.display = 'block';
-    result.textContent = 'Preview ready: ' + data.added.length + ' added, ' + data.changed.length + ' changed, ' + data.removed.length + ' removed.';
+    result.textContent = 'Preview ready: ' + data.added.length + ' added, ' + data.changed.length + ' changed, ' + data.removed.length + ' removed.' + (applyAllowed ? '' : targetNotice);
   } catch (error) {
     result.textContent = 'Sync preview failed: ' + error.message + ' You can try again when the connection is available.';
   } finally {
@@ -462,7 +466,8 @@ autoUpdate.addEventListener('change', () => {
 });
 
 fetch('/api/status').then(r=>r.json()).then(s=>{
-  document.getElementById('status').textContent='Connected · '+s.project+' · '+s.branch;
+  const target = s.local_branch || 'not a named branch checkout';
+  document.getElementById('status').textContent='Connected · '+s.project+' · GitHub '+s.branch+' → local '+target+(s.apply_allowed?'':' · apply disabled');
 }).catch(()=>{
   document.getElementById('status').textContent='Not connected';
 });

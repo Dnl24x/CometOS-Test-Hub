@@ -103,6 +103,54 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def local_project_git_info(self):
+        """Return branch and origin only when the selected folder is its Git root."""
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(self.root), "rev-parse", "--show-toplevel"],
+                capture_output=True, text=True, timeout=5
+            )
+            if result.returncode != 0 or Path(result.stdout.strip()).resolve() != self.root:
+                return "", ""
+            branch = subprocess.run(
+                ["git", "-C", str(self.root), "branch", "--show-current"],
+                capture_output=True, text=True, timeout=5
+            )
+            remote = subprocess.run(
+                ["git", "-C", str(self.root), "remote", "get-url", "origin"],
+                capture_output=True, text=True, timeout=5
+            )
+            return (
+                branch.stdout.strip() if branch.returncode == 0 else "",
+                remote.stdout.strip() if remote.returncode == 0 else ""
+            )
+        except (OSError, subprocess.SubprocessError):
+            return "", ""
+
+    def local_sync_target_status(self):
+        branch, remote = self.local_project_git_info()
+        normalized_remote = remote.strip().lower().rstrip("/")
+        for prefix in ("https://", "http://", "ssh://git@"):
+            if normalized_remote.startswith(prefix):
+                normalized_remote = normalized_remote[len(prefix):]
+                break
+        normalized_remote = normalized_remote.replace("git@github.com:", "github.com/", 1)
+        if normalized_remote.endswith(".git"):
+            normalized_remote = normalized_remote[:-4]
+        expected_remote = f"github.com/{GITHUB_REPO}".lower()
+        reason = ""
+        if normalized_remote != expected_remote:
+            reason = f"The selected folder must be the Desktop repository ({GITHUB_REPO})."
+        elif branch != GITHUB_BRANCH:
+            shown_branch = branch or "not a named branch"
+            reason = f"The local branch is {shown_branch}; the GitHub source branch is {GITHUB_BRANCH}."
+        return {
+            "local_branch": branch,
+            "local_repository": normalized_remote,
+            "apply_allowed": not reason,
+            "apply_reason": reason
+        }
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/**"):
@@ -148,11 +196,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if path == "/api/status":
+            target_status = self.local_sync_target_status()
             self.send_json(200, {
                 "project": self.root.name,
                 "path": str(self.root),
                 "repository": GITHUB_REPO,
-                "branch": GITHUB_BRANCH
+                "branch": GITHUB_BRANCH,
+                **target_status
             })
             return
 
@@ -402,8 +452,11 @@ class Handler(SimpleHTTPRequestHandler):
                         changed.append(name)
             if not (extracted / "index.html").is_file():
                 raise RuntimeError("GitHub archive did not contain index.html at its root.")
+        target_status = self.local_sync_target_status()
         return {
             "commit": commit,
+            "source_branch": GITHUB_BRANCH,
+            **target_status,
             "added": sorted(added),
             "changed": sorted(changed),
             "removed": sorted(previous_files - new_files),
@@ -411,6 +464,9 @@ class Handler(SimpleHTTPRequestHandler):
         }
 
     def sync_from_github(self, expected_commit=None):
+        target_status = self.local_sync_target_status()
+        if not target_status["apply_allowed"]:
+            raise RuntimeError("Cannot apply public GitHub sync: " + target_status["apply_reason"] + " Choose the correct Desktop main checkout.")
         # Apply only the exact commit the user reviewed in the preview.
         commit = expected_commit or self.get_project_latest()
         if self.get_project_latest() != commit:
